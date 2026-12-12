@@ -1,0 +1,7 @@
+{
+  "name":"naru-browser-tests",
+  "private":true,
+  "version":"1.0.0",
+  "scripts":{"test":"node tests/browser.cjs"},
+  "devDependencies":{"playwright":"1.66.0"}
+}

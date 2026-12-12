@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>나루 · 배포 작업대</title>
+    <link rel="icon" href="/assets/naru.svg" />
+    <link rel="stylesheet" href="/assets/desk.css" />
+    <script defer src="/assets/desk.js"></script>
+  </head>
+  <body>
+    <a href="#main" class="skip">본문으로</a>
+    <noscript
+      >나루를 사용하려면 이 브라우저에서 JavaScript를 허용하세요.</noscript
+    >
+    <div id="gate" hidden>
+      <main class="login">
+        <div class="brand">
+          <img width="43" height="43" src="/assets/naru.svg" alt="" />나루
+        </div>
+        <h1>배포 작업대 열기</h1>
+        <p>
+          시작한 터미널이나 별도 파일의 나루 접속 키를 입력하세요. 클러스터
+          토큰은 입력하지 마세요.
+        </p>
+        <form id="access" autocomplete="off">
+          <label for="key">접속 키</label>
+          <input
+            type="password"
+            autocomplete="off"
+            required
+            id="key"
+            maxlength="160"
+            spellcheck="false"
+          />
+          <p id="gateError" class="error" role="alert"></p>
+          <button class="primary" type="submit">작업대 열기</button>
+        </form>
+        <p class="muted minor">
+          접속은 이 탭에서 최대 8시간 유지됩니다. 사용을 마치면 오른쪽 위의
+          잠그기를 누르세요.
+        </p>
+      </main>
+    </div>
+    <div id="desk" hidden>
+      <header class="navbar">
+        <div class="frame top">
+          <div class="brand">
+            <img width="37" height="37" src="/assets/naru.svg" alt="" />나루
+          </div>
+          <nav aria-label="작업 메뉴">
+            <button id="deployments" aria-current="page">배포</button>
+            <button id="history">변경 기록</button>
+          </nav>
+          <div class="top-end">
+            <span class="mode" id="env"></span
+            ><button id="lock" class="flat mini">
+              <span data-i="lock"></span> 잠그기
+            </button>
+          </div>
+        </div>
+      </header>
+      <main id="main" class="frame" tabindex="-1">
+        <div class="head">
+          <div>
+            <div id="place" class="place"></div>
+            <h1 id="viewTitle">배포 현황</h1>
+          </div>
+          <div class="flex">
+            <span id="sync" class="muted minor" role="status"></span>
+            <button
+              id="refresh"
+              class="square"
+              aria-label="새로 고침"
+              title="새로 고침"
+            >
+              <span data-i="refresh"></span>
+            </button>
+            <button id="create" class="primary">
+              <span data-i="plus"></span>새 배포
+            </button>
+            <button id="export" hidden>
+              <span data-i="download"></span>조회분 CSV
+            </button>
+          </div>
+        </div>
+        <div class="notice" id="notice"></div>
+        <div class="error show" id="fault" role="alert" hidden></div>
+        <div id="board">
+          <div class="metrics" id="metrics" aria-label="상태로 필터"></div>
+          <div class="columns">
+            <section class="panel table-panel" aria-labelledby="workloads">
+              <div class="tools">
+                <h2 id="workloads">
+                  배포 목록 <span class="muted" id="count"></span>
+                </h2>
+                <label class="search"
+                  ><span data-i="search"></span
+                  ><input
+                    id="query"
+                    type="search"
+                    placeholder="이름·이미지"
+                    aria-label="이름 또는 이미지 찾기"
+                    maxlength="120"
+                /></label>
+              </div>
+              <div class="tablehead slot" aria-hidden="true">
+                <span>배포 이름</span><span>상태</span><span>준비 / 목표</span
+                ><span>세대</span><span></span>
+              </div>
+              <div id="rows"></div>
+              <div class="tablefoot">
+                <span id="pages"></span>
+                <div class="flex mini">
+                  <button id="prev" aria-label="이전 페이지" class="square">
+                    <span data-i="prev"></span></button
+                  ><button id="next" aria-label="다음 페이지" class="square">
+                    <span data-i="next"></span>
+                  </button>
+                </div>
+              </div>
+            </section>
+            <section
+              class="panel side"
+              aria-label="선택한 배포"
+              id="detail"
+              tabindex="-1"
+            ></section>
+          </div>
+        </div>
+        <section
+          id="logbook"
+          hidden
+          class="panel logbook"
+          aria-label="변경 기록"
+        >
+          <div class="tools">
+            <h2>작업대에서 요청한 변경</h2>
+            <form id="filterEvents" class="flex">
+              <input
+                id="eventName"
+                maxlength="50"
+                type="search"
+                placeholder="정확한 배포 이름"
+                aria-label="기록의 정확한 배포 이름"
+              />
+              <button>조회</button>
+            </form>
+          </div>
+          <p class="muted minor">
+            요청이 수락된 시점과 실행이 완료된 시점은 다를 수 있습니다. 항목을
+            선택해 비교하세요.
+          </p>
+          <div id="events"></div>
+          <button id="older" class="more" hidden>이전 50건 더 보기</button>
+        </section>
+        <footer>
+          <span>나루 1.0 · Deployment</span
+          ><label class="auto"
+            ><input type="checkbox" id="auto" checked />15초마다 상태
+            확인</label
+          >
+        </footer>
+      </main>
+    </div>
+    <div class="toast" role="status" id="message" hidden></div>
+    <dialog id="modal" aria-labelledby="dialogTitle">
+      <header>
+        <h2 id="dialogTitle"></h2>
+        <button type="button" id="close" class="flat square" aria-label="닫기">
+          <span data-i="close"></span>
+        </button>
+      </header>
+      <div id="content"></div>
+      <div id="dialogError" class="error" tabindex="-1" role="alert"></div>
+    </dialog>
+  </body>
+</html>

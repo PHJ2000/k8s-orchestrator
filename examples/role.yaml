@@ -1,0 +1,10 @@
+# 이미 분리한 네임스페이스의 관리자가 검토할 예시입니다.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: naru-deployer
+  namespace: naru-team
+rules:
+- apiGroups: ["apps"]
+  resources: ["deployments"]
+  verbs: ["get", "list", "create", "patch", "delete"]

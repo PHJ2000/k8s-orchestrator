@@ -18,3 +18,18 @@ venv/
 # 시스템 파일
 .DS_Store
 Thumbs.db
+
+.venv/
+.uv-cache/
+.ruff_cache/
+*.db
+*.db-*
+*.sqlite*
+*.key
+*.pem
+*.crt
+*.token
+*.zip
+dist/
+.naru/
+node_modules/
