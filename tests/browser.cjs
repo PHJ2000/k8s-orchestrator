@@ -85,6 +85,12 @@ async function exercise(browser, url, key, width, home) {
   assert.equal(await page.locator('[data-row="' + name + '"]').count(), 0);
   await click("#apply");
   await has("#detail h2", name);
+  await has("#verification", "최근 요청 대조 · 생성");
+  await Promise.all([
+    page.waitForResponse((res) => res.url().endsWith("/api/deployments/" + name)),
+    click("#verifyNow"),
+  ]);
+  await has("#verification", "요청 세대 1");
   await click("#yaml");
   const download = async (sel) => {
     const [file] = await Promise.all([
@@ -117,6 +123,7 @@ async function exercise(browser, url, key, width, home) {
   await click("#undo");
   await click("#apply");
   await has("#detail .image", "alpha:1.0");
+  await has("#verification", "최근 요청 대조 · 이전 설정 복원");
   await click("#remove");
   await fill("#phrase", "not-the-target");
   await click("#apply");

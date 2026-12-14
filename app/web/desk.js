@@ -453,6 +453,30 @@ function profileText(size) {
   const [cpu, mem] = data.profiles[size];
   return sizes[size] + " · " + cpu + "m / " + mem + " MiB";
 }
+function verificationPanel(record) {
+  if (!record) return "";
+  const note = {
+    ready: "검토한 설정과 일치하며 모든 복제본을 사용할 수 있습니다.",
+    stopped: "검토한 설정과 일치하며 복제본이 0개입니다.",
+    replaced: "같은 이름으로 다른 배포가 만들어졌습니다. 이전 기록과 구분하세요.",
+    changed: "세대 또는 실행 설정이 달라졌습니다. 현재 명세를 확인하세요.",
+    legacy: "이전 기록에 적용 세대 정보가 없어 완료 여부를 대조할 수 없습니다.",
+    unknown: "요청 결과가 불분명합니다. 다시 적용하기 전에 클러스터와 대조하세요.",
+    blocked: "배포가 중단되었습니다. 이전 설정 복원 가능 여부를 확인하세요.",
+    pending: "요청이 수락되었습니다. 컨트롤러가 새 세대를 확인하기 전입니다.",
+    rolling: "설정이 일치합니다. 새 복제본이 준비되는 중입니다.",
+    deleting: "삭제 진행 중입니다. 목록에서 사라지는지 확인하세요.",
+    paused: "현재 배포가 일시 정지되었습니다.",
+  }[record.result];
+  const generation = record.generation == null ? "" : " · 요청 세대 " + record.generation;
+  const ok = ["ready", "stopped"].includes(record.result);
+  return (
+    '<div id="verification" role="status" class="verification' + (ok ? " complete" : "") + '">' +
+    "<strong>최근 요청 대조 · " + h(kinds[record.action]) + " #" + h(record.id) +
+    h(generation) + "</strong><p>" + h(note) + "</p>" +
+    '<button class="flat mini" id="verifyNow">지금 상태 확인</button></div>'
+  );
+}
 function renderDetail() {
   const it = detail.item,
     cur = it.current;
@@ -507,6 +531,7 @@ function renderDetail() {
       .map(([k, v]) => "<div>" + k + "<b>" + v + "</b></div>")
       .join("") +
     "</div>" +
+    verificationPanel(detail.verification) +
     (cur
       ? '<div class="actions">' +
         actions +
@@ -547,6 +572,7 @@ function renderDetail() {
     row?.focus();
     row?.scrollIntoView({ block: "center" });
   };
+  if ($("verifyNow")) $("verifyNow").onclick = () => refresh(true, it.name);
   if (cur) $("yaml").onclick = () => yamlDialog(it.name, detail.yaml);
   if (mutable) {
     $("edit").onclick = () => editDialog(cur, it.version);

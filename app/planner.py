@@ -76,6 +76,7 @@ class Desk:
             return {
                 "item": item,
                 "previous": prev,
+                "verification": self.store.verification(raw["metadata"]["uid"], item),
                 "history": self.store.history(name=name, limit=6),
                 "yaml": yaml_for(current, self.settings) if current else None,
             }
@@ -261,7 +262,8 @@ class Desk:
                 )
                 raise
             uid = outcome["metadata"]["uid"] if outcome else None
-            self.store.finish(entry, "accepted", uid=uid)
+            generation = outcome["metadata"].get("generation") if outcome else None
+            self.store.finish(entry, "accepted", uid=uid, generation=generation)
             return {
                 "result": "accepted",
                 "entry": entry,

@@ -168,6 +168,54 @@ class Demo(unittest.TestCase):
         data["metadata"]["deletionTimestamp"] = "2026-01-01T10:00:00Z"
         self.assertEqual(status(data, self.s)["phase"], "deleting")
 
+    def test_verification_matches_identity_generation_and_live_state(self):
+        self.confirm(self.plan())
+        current = self.d.driver.find("sample")
+        self.assertEqual(self.d.detail("sample")["verification"]["result"], "rolling")
+
+        def result(row):
+            with patch.object(self.d.driver, "find", return_value=row):
+                return self.d.detail("sample")["verification"]["result"]
+
+        self.d.driver.progress(current, 2)
+        self.assertEqual(result(current), "ready")
+        self.d.driver.progress(current, 0, blocked=True)
+        self.assertEqual(result(current), "blocked")
+        self.d.driver.progress(current, 2)
+        current["metadata"]["generation"] += 1
+        self.assertEqual(result(current), "changed")
+        current["metadata"]["generation"] -= 1
+        current["spec"]["replicas"] = 3
+        self.assertEqual(result(current), "changed")
+        current["metadata"]["uid"] = "other"
+        self.assertEqual(result(current), "replaced")
+
+    def test_verification_works_after_restart_and_upgrades_an_older_journal(self):
+        self.confirm(self.plan())
+        other = Desk(self.s)
+        self.addCleanup(other.close)
+        self.assertEqual(other.detail("sample")["verification"]["generation"], 1)
+        with other.store.connect() as db:
+            db.execute("DROP TABLE accepted_generation")
+        restored = Desk(self.s)
+        self.addCleanup(restored.close)
+        self.assertEqual(restored.detail("sample")["verification"]["result"], "legacy")
+        self.assertEqual(restored.detail("sample")["history"][0]["result"], "accepted")
+
+    def test_cancellation_and_unknown_outcome_do_not_claim_success(self):
+        self.confirm(self.plan())
+        change = Update(**{**self.spec.model_dump(), "replicas": 3}, version=self.target().version)
+        plan = self.d.plan("update", change, "me")
+        self.d.cancel(plan["ticket"], "me")
+        self.assertEqual(self.d.detail("sample")["verification"]["action"], "create")
+        plan = self.d.plan("update", change, "me")
+        with (
+            patch.object(self.d.driver, "submit", side_effect=DeskError("unconfirmed", "확인 불가")),
+            self.assertRaises(DeskError),
+        ):
+            self.confirm(plan)
+        self.assertEqual(self.d.detail("sample")["verification"]["result"], "unknown")
+
     def test_approval_is_explicit(self):
         p = self.plan()
         self.assertIsNone(self.d.driver.find("sample"))

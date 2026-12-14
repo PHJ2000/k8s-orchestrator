@@ -31,6 +31,8 @@ class Store:
               id INTEGER PRIMARY KEY, bucket TEXT NOT NULL, entry TEXT NOT NULL UNIQUE,
               created TEXT NOT NULL,name TEXT NOT NULL, action TEXT NOT NULL,
               was TEXT, target TEXT, result TEXT NOT NULL, subject TEXT, code TEXT);
+            CREATE TABLE IF NOT EXISTS accepted_generation(
+              entry TEXT PRIMARY KEY, generation INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS activity ON journal(bucket, id DESC);
             """)
         self.path.chmod(0o600)
@@ -65,12 +67,52 @@ class Store:
             )
         return entry
 
-    def finish(self, entry, result, code="", uid=None):
+    def finish(self, entry, result, code="", uid=None, generation=None):
         with self.connect() as db:
             db.execute(
                 "UPDATE journal SET result=?, code=?,subject=COALESCE(?,subject) WHERE bucket=? AND entry=?",
                 (result, code, uid, self.workspace, entry),
             )
+
+            if result == "accepted" and generation is not None:
+                db.execute(
+                    "INSERT INTO accepted_generation(entry, generation) VALUES (?,?)",
+                    (entry, generation),
+                )
+
+    def verification(self, uid, item):
+        """기록한 요청과 지금 관측한 배포를 비교한다. 적용 당시의 성공을 추정하지 않는다."""
+        with self.connect() as db:
+            row = db.execute(
+                "SELECT j.id,j.action,j.target,j.result,j.subject,g.generation "
+                "FROM journal j LEFT JOIN accepted_generation g ON g.entry=j.entry "
+                "WHERE j.bucket=? AND j.name=? AND j.result!='rejected' "
+                "ORDER BY j.id DESC LIMIT 1",
+                (self.workspace, item["name"]),
+            ).fetchone()
+        if not row:
+            return None
+        generation = row["generation"]
+        if row["result"] != "accepted":
+            result = "unknown"
+        elif not uid or row["subject"] != uid:
+            result = "replaced"
+        elif row["action"] == "delete":
+            result = "deleting" if item["phase"] == "deleting" else "unknown"
+        elif generation is None:
+            result = "legacy"
+        elif (
+            generation != item["generation"]
+            or not item["current"]
+            or json.loads(row["target"]) != item["current"]
+        ):
+            result = "changed"
+        else:
+            result = item["phase"]
+        return {
+            "id": row["id"], "action": row["action"],
+            "generation": generation, "result": result,
+        }
 
     def history(self, before=None, name=None, limit=50):
         extra = ""
