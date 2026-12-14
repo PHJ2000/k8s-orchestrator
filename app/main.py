@@ -85,14 +85,17 @@ class Access:
             self.sessions[self.hash(token)] = now + 8 * 3600
             return {"session": token}
 
-    def owner(self, request):
-        digest = self.read(request)
+    def active(self, digest):
         with self.lock:
-            if (
+            return (
                 hmac.compare_digest(digest, self.digest)
                 or self.sessions.get(digest, 0) > time.monotonic()
-            ):
-                return digest
+            )
+
+    def owner(self, request):
+        digest = self.read(request)
+        if self.active(digest):
+            return digest
         raise DeskError("login", "다시 접속하세요.", 401)
 
     def logout(self, request):
@@ -109,7 +112,7 @@ def create_app(settings=None, driver=None, once=None):
     async def lifespan(app):
         config = settings or load_settings()
         app.state.access = Access(config, once)
-        service = Desk(config, driver)
+        service = Desk(config, driver, authorize=app.state.access.active)
         app.state.service = service
         try:
             yield
@@ -210,6 +213,7 @@ def create_app(settings=None, driver=None, once=None):
     @routes.delete("/api/session")
     def leave(request: Request):
         api.state.access.logout(request)
+        api.state.service.discard_owner(request.state.owner)
         return {"result": "closed"}
 
     @routes.get("/api/desk")
@@ -247,6 +251,13 @@ def create_app(settings=None, driver=None, once=None):
     def rollback(form: Target, request: Request):
         return api.state.service.plan("rollback", form, request.state.owner)
 
+    @routes.delete("/api/plans/{ticket}")
+    def cancel(
+        ticket: Annotated[str, Route(pattern="^[A-Za-z0-9_-]{32}$")],
+        request: Request,
+    ):
+        return api.state.service.cancel(ticket, request.state.owner)
+
     @routes.post("/api/plans/{ticket}/apply")
     def apply(
         ticket: Annotated[str, Route(pattern="^[A-Za-z0-9_-]{32}$")],
@@ -266,7 +277,10 @@ def create_app(settings=None, driver=None, once=None):
 
     @routes.get("/status/{name}")
     def legacy_status(name: Name):
-        return api.state.service.detail(name)["item"]
+        # The original status endpoint used observed replica count. The list
+        # and modern detail endpoints use the desired count instead.
+        item = api.state.service.detail(name)["item"]
+        return {**item, "desired": item["replicas"], "replicas": item["actual"]}
 
     @routes.post("/deploy")
     @routes.delete("/delete/{name}")

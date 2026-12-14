@@ -3,6 +3,7 @@
 import concurrent.futures
 import copy
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -184,6 +185,112 @@ class Demo(unittest.TestCase):
         self.elapsed += 181
         with self.assertRaises(DeskError):
             self.confirm(p)
+        self.assertFalse(self.d.store.history())
+
+    def test_cancelled_approval_is_revoked_and_retry_is_scoped(self):
+        plan = self.plan()
+        with self.assertRaises(DeskError):
+            self.d.cancel(plan["ticket"], "other")
+        with patch.object(self.d.driver, "submit") as submit:
+            for _ in range(2):
+                self.assertEqual(
+                    self.d.cancel(plan["ticket"], "me"), {"result": "cancelled"}
+                )
+            with self.assertRaises(DeskError):
+                self.confirm(plan)
+            with self.assertRaises(DeskError):
+                self.d.cancel(plan["ticket"], "other")
+            submit.assert_not_called()
+        self.assertEqual(self.d.store.history(), [])
+        self.assertIsNone(self.d.driver.find("sample"))
+        self.elapsed += 180
+        with self.assertRaises(DeskError):
+            self.d.cancel(plan["ticket"], "me")
+        self.assertFalse(self.d.cancelled)
+
+    def test_cancel_and_approve_have_a_single_winner(self):
+        def run(plan, gate, cancel):
+            gate.wait(timeout=5)
+            try:
+                if cancel:
+                    return self.d.cancel(plan["ticket"], "me")["result"]
+                return self.confirm(plan)["result"]
+            except DeskError as exc:
+                return exc.code
+
+        accepted = 0
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            for number in range(30):
+                spec = DeployRequest(name=f"sample-{number}", image=IMG)
+                plan = self.d.plan("create", spec, "me")
+                gate = threading.Barrier(2)
+                tasks = [
+                    pool.submit(run, plan, gate, bool((number + n) % 2))
+                    for n in range(2)
+                ]
+                results = [future.result(timeout=10) for future in tasks]
+                self.assertEqual(results.count("expired"), 1)
+                applied = "accepted" in results
+                self.assertEqual("cancelled" in results, not applied)
+                self.assertEqual(self.d.driver.find(spec.name) is not None, applied)
+                accepted += int(applied)
+        self.assertEqual(len(self.d.store.history()), accepted)
+        self.assertFalse(self.d.pending)
+
+    def test_cancelled_rollback_preserves_the_previous_revision(self):
+        self.confirm(self.plan())
+        settings = self.spec.model_dump()
+        update = Update(
+            **{**settings, "replicas": 4, "profile": "large"},
+            version=self.target().version,
+        )
+        self.confirm(self.d.plan("update", update, "me"))
+        for action in ["delete", "rollback"]:
+            discarded = self.d.plan(action, self.target(), "me")
+            self.d.cancel(discarded["ticket"], "me")
+            with self.assertRaises(DeskError):
+                self.confirm(discarded)
+        detail = self.d.detail("sample")
+        self.assertEqual(detail["previous"], settings)
+        self.assertEqual(detail["item"]["replicas"], 4)
+        self.assertEqual(len(detail["history"]), 2)
+        self.confirm(self.d.plan("rollback", self.target(), "me"))
+        self.assertEqual(self.d.detail("sample")["item"]["current"], settings)
+        self.assertEqual(len(self.d.store.history()), 3)
+
+    def test_expiry_during_target_lookup_never_submits(self):
+        plan = self.plan()
+
+        def delayed(_):
+            self.elapsed += 181
+            return None
+
+        with (
+            patch.object(self.d.driver, "find", side_effect=delayed),
+            patch.object(self.d.driver, "submit") as submit,
+            self.assertRaises(DeskError) as error,
+        ):
+            self.confirm(plan)
+        self.assertEqual(error.exception.code, "expired")
+        submit.assert_not_called()
+        self.assertFalse(self.d.store.history())
+
+    def test_session_invalidated_during_lookup(self):
+        plan = self.plan()
+        self.d.authorize = lambda _: True
+
+        def logout(_):
+            self.d.authorize = lambda _: False
+            return None
+
+        with (
+            patch.object(self.d.driver, "find", side_effect=logout),
+            patch.object(self.d.driver, "submit") as submit,
+            self.assertRaises(DeskError) as error,
+        ):
+            self.confirm(plan)
+        self.assertEqual(error.exception.status, 401)
+        submit.assert_not_called()
         self.assertFalse(self.d.store.history())
 
     def test_single_execution_across_threads(self):

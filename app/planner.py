@@ -24,7 +24,7 @@ def yaml_for(spec, settings):
 
 
 class Desk:
-    def __init__(self, settings, driver=None, clock=time.monotonic):
+    def __init__(self, settings, driver=None, clock=time.monotonic, authorize=None):
         self.settings = settings
         self.store = Store(settings)
         self.driver = driver or (
@@ -33,6 +33,10 @@ class Desk:
             else Cluster(settings)
         )
         self.pending = {}
+        self.authorize = authorize
+        # Short-lived receipts let a lost cancellation response be retried
+        # without ever reporting an applied plan as cancelled.
+        self.cancelled = {}
         self.lock = threading.RLock()
         self.clock = clock
 
@@ -93,10 +97,57 @@ class Desk:
                 502,
             )
 
+    def _prune(self, now):
+        self.pending = {
+            key: p for key, p in self.pending.items() if p["deadline"] > now
+        }
+        self.cancelled = {
+            key: receipt for key, receipt in self.cancelled.items() if receipt[1] > now
+        }
+
+    def _require_owner(self, owner):
+        # Authentication may have expired while this request waited for a lock.
+        if self.authorize is not None and not self.authorize(owner):
+            raise DeskError("login", "다시 접속하세요.", 401)
+
+    def _current(self, ticket, owner):
+        plan = self.pending.get(ticket)
+        if not plan or plan["owner"] != owner:
+            raise DeskError(
+                "expired",
+                "사용했거나 취소·만료된 검토입니다. 배포 상태와 변경 기록을 확인하세요.",
+                409,
+            )
+        return plan
+
+    def cancel(self, ticket, owner):
+        with self.lock:
+            self._require_owner(owner)
+            self._prune(self.clock())
+            receipt = self.cancelled.get(ticket)
+            if receipt and receipt[0] == owner:
+                return {"result": "cancelled"}
+            plan = self._current(ticket, owner)
+            del self.pending[ticket]
+            if len(self.cancelled) >= 256:
+                self.cancelled.pop(next(iter(self.cancelled)))
+            self.cancelled[ticket] = (owner, plan["deadline"])
+            return {"result": "cancelled"}
+
+    def discard_owner(self, owner):
+        with self.lock:
+            self.pending = {
+                k: p for k, p in self.pending.items() if p["owner"] != owner
+            }
+            self.cancelled = {
+                k: v for k, v in self.cancelled.items() if v[0] != owner
+            }
+
     def plan(self, action, form, owner):
         if self.settings.mode == "read":
             raise DeskError("readonly", "조회 전용 작업대입니다.", 403)
         with self.lock:
+            self._require_owner(owner)
             raw = self.driver.find(form.name)
             old = None
             new = None
@@ -157,10 +208,9 @@ class Desk:
             if action != "delete":
                 result = self.driver.submit(plan, True)
                 self.check(result, plan, True)
+            self._require_owner(owner)
             now = self.clock()
-            self.pending = {
-                key: p for key, p in self.pending.items() if p["deadline"] > now
-            }
+            self._prune(now)
             if len(self.pending) >= 100:
                 raise DeskError(
                     "busy",
@@ -185,19 +235,20 @@ class Desk:
 
     def apply(self, ticket, phrase, owner):
         with self.lock:
-            plan = self.pending.get(ticket)
-            if not plan or plan["owner"] != owner or plan["deadline"] <= self.clock():
-                raise DeskError(
-                    "expired",
-                    "이미 사용했거나 만료된 검토입니다. 다시 확인하세요.",
-                    409,
-                )
+            self._require_owner(owner)
+            self._prune(self.clock())
+            plan = self._current(ticket, owner)
             if plan["phrase"] != phrase:
                 raise DeskError(
                     "phrase", "대상 네임스페이스와 이름을 그대로 입력하세요.", 422
                 )
             del self.pending[ticket]
             verify_target(plan, self.driver.find(plan["name"]))
+            # Target verification may block. Recheck authorization and expiry
+            # before recording an intent or sending a mutating request.
+            self._require_owner(owner)
+            if self.clock() >= plan["deadline"]:
+                raise DeskError("expired", "검토가 만료되었습니다. 다시 검토하세요.", 409)
             entry = self.store.start(plan)
             try:
                 outcome = self.driver.submit(plan, False)
@@ -223,6 +274,7 @@ class Desk:
             raise DeskError("denied", "연습 작업대에서만 초기화할 수 있습니다.", 403)
         with self.lock:
             self.pending.clear()
+            self.cancelled.clear()
             self.driver.reset()
             entry = self.store.start(
                 {"name": "sandbox", "action": "reset", "before": None, "after": None}

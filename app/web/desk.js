@@ -95,6 +95,7 @@ let session = "",
   next = null,
   byName = "",
   pending = false,
+  reviewTicket = "",
   timer = 0,
   toastTimeout = 0,
   currentLoad = 0,
@@ -751,7 +752,46 @@ function busy(value) {
   if ($dialog.open)
     $dialog.querySelectorAll("button").forEach((el) => (el.disabled = value));
 }
+async function leaveReview(back) {
+  if (pending) return;
+  if (!reviewTicket) return closeModal();
+  const ticket = reviewTicket;
+  busy(true);
+  try {
+    const reply = await api("plans/" + ticket, "DELETE");
+    if (reply.result !== "cancelled")
+      throw Error("검토 취소 응답을 확인하세요.");
+    if (reviewTicket !== ticket) return;
+    closeModal();
+    if (back) back();
+    else toast("검토를 취소했습니다. 이 검토로는 적용할 수 없습니다.");
+  } catch (err) {
+    if (!session || reviewTicket !== ticket) return;
+    // A lost response or an already consumed ticket is not proof of cancellation.
+    clearInterval(timer);
+    alertDialog(err);
+    $("apply").disabled = true;
+    $("remaining").textContent =
+      "취소를 확인하지 못했습니다. 적용 여부는 배포 상태와 변경 기록에서 확인하세요.";
+    if ($("return")) $("return").disabled = true;
+    if (err.code === "expired") {
+      reviewTicket = "";
+      $("cancel").textContent = "닫기";
+    } else {
+      $("cancel").textContent = "취소 재시도";
+      if (!$("dismissOnly")) {
+        const dismiss = document.createElement("button");
+        dismiss.id = "dismissOnly";
+        dismiss.type = "button";
+        dismiss.textContent = "창만 닫기";
+        dismiss.onclick = closeModal;
+        $("cancel").before(dismiss);
+      }
+    }
+  }
+}
 function closeModal() {
+  reviewTicket = "";
   clearInterval(timer);
   pending = false;
   if ($dialog.open) $dialog.close();
@@ -980,13 +1020,15 @@ function approveDialog(plan, back) {
       ) +
       "</div></form>",
   );
-  if (back) $("return").onclick = back;
+  reviewTicket = plan.ticket;
+  $("cancel").onclick = () => leaveReview();
+  if (back) $("return").onclick = () => leaveReview(back);
   if ($("save"))
     $("save").onclick = () =>
       download(plan.name + ".yaml", plan.yaml, "application/yaml");
-  const end = Date.now() + 1000 * plan.expiresIn;
+  const end = performance.now() + 1000 * plan.expiresIn;
   const remaining = () => {
-    const sec = Math.max(0, Math.floor((end - Date.now()) / 1000));
+    const sec = Math.max(0, Math.ceil((end - performance.now()) / 1000));
     $("remaining").textContent = sec
       ? "검토 유효 시간 " +
         Math.floor(sec / 60) +
@@ -1003,7 +1045,7 @@ function approveDialog(plan, back) {
   timer = setInterval(remaining, 1000);
   $("approval").onsubmit = async (e) => {
     e.preventDefault();
-    if (pending || $("apply").disabled) return;
+    if (pending || $("apply").disabled || reviewTicket !== plan.ticket) return;
     const phrase = confirm ? $("phrase").value : plan.phrase;
     if (phrase !== plan.phrase) {
       $("dialogError").textContent = "대상 이름을 그대로 입력하세요.";
@@ -1013,13 +1055,30 @@ function approveDialog(plan, back) {
     busy(true);
     try {
       await api("plans/" + plan.ticket + "/apply", "POST", { phrase });
+      if (reviewTicket !== plan.ticket) return;
       closeModal();
       scope = "all";
       $("query").value = "";
       toast(plan.name + " · " + kinds[plan.action] + " 요청이 수락되었습니다.");
       await refresh(true, deleting ? "" : plan.name);
     } catch (err) {
+      if (reviewTicket !== plan.ticket) return;
       alertDialog(err);
+      if (err.code !== "phrase") {
+        clearInterval(timer);
+        $("apply").disabled = true;
+        if ($("return")) $("return").disabled = true;
+        $("remaining").textContent =
+          "상태와 변경 기록을 확인한 뒤 새 검토를 시작하세요.";
+        if (!err.code || err.code === "server") {
+          // Transport failure: the plan might still be unused. A cancellation
+          // can revoke that ticket but can never undo an accepted deployment.
+          $("cancel").textContent = "미사용 검토 취소";
+        } else {
+          $("cancel").textContent = "닫기";
+          reviewTicket = "";
+        }
+      }
     }
   };
   if (confirm) $("phrase").focus();
@@ -1079,10 +1138,22 @@ $("filterEvents").onsubmit = (e) => {
   loadEvents($("eventName").value.trim());
 };
 $("older").onclick = () => loadEvents(byName, next);
-$("close").onclick = closeModal;
+$("close").onclick = () => leaveReview();
 $dialog.addEventListener("cancel", (e) => {
   e.preventDefault();
-  if (!pending) closeModal();
+  if (!pending) void leaveReview();
+});
+// pagehide is best effort. Server expiry and session invalidation are authoritative.
+window.addEventListener("pagehide", () => {
+  if (!session || !reviewTicket || pending) return;
+  void fetch("/api/plans/" + reviewTicket, {
+    method: "DELETE",
+    headers: { Authorization: "Bearer " + session },
+    credentials: "omit",
+    redirect: "error",
+    keepalive: true,
+  }).catch(() => {});
+  closeModal();
 });
 setInterval(() => {
   if (

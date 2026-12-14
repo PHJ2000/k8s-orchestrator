@@ -22,7 +22,7 @@ class LocalHTTP(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.folder.cleanup)
         self.cfg = Settings(Path(self.folder.name), random_key())
         self.once = random_key()
-        app = create_app(self.cfg, once=self.once)
+        self.app = app = create_app(self.cfg, once=self.once)
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.client = await self.enterAsyncContext(
             httpx.AsyncClient(
@@ -82,6 +82,44 @@ class LocalHTTP(unittest.IsolatedAsyncioTestCase):
             (await self.client.get("/api/desk", headers=browser)).status_code, 401
         )
 
+    async def test_discard_is_private_and_does_not_touch_the_deployment(self):
+        async def browser():
+            res = await self.client.post("/api/session", headers=self.headers)
+            return {"Authorization": "Bearer " + res.json()["session"]}
+
+        a, b = await browser(), await browser()
+        name = "catalog-api"
+        status = "/status/" + name
+        original = (await self.client.get(status, headers=a)).json()
+        payload = {"name": name, "version": original["version"]}
+
+        async def preview(headers):
+            response = await self.client.post(
+                "/api/plans/delete", headers=headers, json=payload
+            )
+            self.assertEqual(response.status_code, 200)
+            return "/api/plans/" + response.json()["ticket"]
+
+        url = await preview(a)
+        self.assertEqual((await self.client.delete(url)).status_code, 401)
+        self.assertEqual((await self.client.delete(url, headers=b)).status_code, 409)
+        for _ in range(2):
+            res = await self.client.delete(url, headers=a)
+            self.assertEqual(res.json(), {"result": "cancelled"})
+        res = await self.client.post(
+            url + "/apply", headers=a, json={"phrase": "sandbox/" + name}
+        )
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual((await self.client.get(status, headers=a)).json()["version"], original["version"])
+        self.assertEqual((await self.client.get("/api/journal", headers=a)).json()["events"], [])
+
+        second_a, only_b = await preview(a), await preview(b)
+        await self.client.delete("/api/session", headers=a)
+        self.assertEqual(list(self.app.state.service.pending), [only_b.split("/")[-1]])
+        self.assertEqual((await self.client.delete(second_a, headers=a)).status_code, 401)
+        self.assertEqual((await self.client.delete(only_b, headers=b)).status_code, 200)
+        self.assertEqual((await self.client.delete("/api/plans/bad", headers=b)).status_code, 422)
+
     async def test_sanitized_validation(self):
         path = "/api/plans/create"
         for value in [
@@ -109,6 +147,33 @@ class LocalHTTP(unittest.IsolatedAsyncioTestCase):
             ).status_code,
             415,
         )
+
+    async def test_legacy_count_contract_during_rollout(self):
+        driver = self.app.state.service.driver
+        row = driver.find("catalog-api")
+        row["spec"]["replicas"] = 6
+        row["status"]["replicas"] = 4
+        row["status"]["availableReplicas"] = 3
+        with (
+            patch.object(driver, "find", return_value=row),
+            patch.object(driver, "items", return_value=[row]),
+        ):
+            async def get(url):
+                response = await self.client.get(url, headers=self.headers)
+                self.assertEqual(response.status_code, 200)
+                return response.json()
+
+            listing = (await get("/list"))[0]
+            legacy = await get("/status/catalog-api")
+            modern = (await get("/api/deployments/catalog-api"))["item"]
+            for entry in (listing, legacy, modern):
+                self.assertEqual(entry["name"], "catalog-api")
+                self.assertEqual(entry["available_replicas"], 3)
+            self.assertEqual(listing["replicas"], 6)
+            self.assertEqual(legacy["replicas"], 4)
+            self.assertEqual(legacy["desired"], 6)
+            self.assertEqual(modern["replicas"], 6)
+            self.assertEqual(modern["actual"], 4)
 
     async def test_legacy_cannot_apply(self):
         self.assertEqual(
@@ -143,6 +208,9 @@ class LocalHTTP(unittest.IsolatedAsyncioTestCase):
                 )
             ).status_code,
             200,
+        )
+        self.assertEqual(
+            (await self.client.delete("/api/plans/" + plan["ticket"], headers=self.headers)).status_code, 409
         )
         detail = (
             await self.client.get("/api/deployments/first", headers=self.headers)

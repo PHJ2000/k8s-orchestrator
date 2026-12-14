@@ -1,5 +1,13 @@
 // 독립 실행용. 임시 디렉터리 안의 연습 공간만 조작한다.
-const { chromium } = require("playwright");
+const { chromium, firefox, webkit } = require("playwright");
+const engine = process.env.NARU_BROWSER || "chromium";
+const driver = [chromium, firefox, webkit].find(
+  (entry) => entry.name() === engine,
+);
+if (!driver)
+  throw new Error(
+    "NARU_BROWSER는 chromium, firefox, webkit 중 하나여야 합니다.",
+  );
 const assert = require("node:assert/strict");
 const { randomBytes } = require("node:crypto");
 const { mkdtemp, writeFile, readFile, rm } = require("node:fs/promises");
@@ -22,7 +30,27 @@ async function exercise(browser, url, key, width, home) {
   const wait = (sel) => page.locator(sel).waitFor();
   const has = (sel, text) =>
     page.locator(sel).filter({ hasText: text }).first().waitFor();
-  const ok = (desc) => console.log(width, desc);
+  const ok = (desc) => console.log(engine, width, desc);
+  const discarded = async (close) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.request().method() === "DELETE" &&
+          res.url().startsWith(url + "api/plans/"),
+      ),
+      close(),
+    ]);
+    assert.equal(response.status(), 200);
+    assert.deepEqual(await response.json(), { result: "cancelled" });
+    const auth = await page.evaluate(() =>
+      sessionStorage.getItem("naru.session"),
+    );
+    const replay = await page.request.post(response.url() + "/apply", {
+      headers: { Authorization: "Bearer " + auth },
+      data: { phrase: "sandbox/" + name },
+    });
+    assert.equal(replay.status(), 409);
+  };
   await page.goto(url);
   await fill("#key", key);
   await click("#access button");
@@ -50,7 +78,7 @@ async function exercise(browser, url, key, width, home) {
   await fill("#image", "registry.example.com/team/alpha:1.0");
   await click("#submit");
   await wait("#apply");
-  await click("#return");
+  await discarded(() => click("#return"));
   await fill("#replicas", "3");
   await click("#submit");
   await wait("#apply");
@@ -79,13 +107,42 @@ async function exercise(browser, url, key, width, home) {
   await click("#apply");
   await has("#detail .image", "alpha:2.0");
   await click("#undo");
+  await wait("#apply");
+  await discarded(() => page.keyboard.press("Escape"));
+  await has("#detail .image", "alpha:2.0");
+  await click("#undo");
+  await wait("#apply");
+  await discarded(() => click("#close"));
+  await has("#detail .image", "alpha:2.0");
+  await click("#undo");
   await click("#apply");
   await has("#detail .image", "alpha:1.0");
   await click("#remove");
   await fill("#phrase", "not-the-target");
   await click("#apply");
   await wait("#dialogError:not(:empty)");
+  // Lose the first acknowledgement after the server has revoked the ticket.
+  await page.route(
+    "**/api/plans/*",
+    async (route) => {
+      const reply = await route.fetch();
+      assert.equal(reply.status(), 200);
+      await route.abort("failed");
+    },
+    { times: 1 },
+  );
   await click("#cancel");
+  await has("#remaining", "취소를 확인하지 못했습니다");
+  assert.ok(await page.locator("#apply").isDisabled());
+  assert.equal(
+    await page.evaluate(() => {
+      const modal = document.getElementById("modal");
+      return modal.scrollWidth > modal.clientWidth + 1;
+    }),
+    false,
+  );
+  await discarded(() => click("#cancel"));
+  ok("재편집, Escape, 닫기, 취소 응답 유실 후 재시도와 무효 검토 4건");
   await wait('[data-row="' + name + '"]');
   await click("#remove");
   await fill("#phrase", "sandbox/" + name);
@@ -183,9 +240,11 @@ async function main() {
       if (i === 79) throw Error("서버 준비 실패");
       await delay(120);
     }
-    browser = await chromium.launch({
-      channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
-    });
+    browser = await driver.launch(
+      engine === "chromium"
+        ? { channel: process.env.PLAYWRIGHT_CHANNEL || undefined }
+        : {},
+    );
     for (const width of [1376, 390, 320])
       await exercise(browser, url, key, width, temp);
   } finally {

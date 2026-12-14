@@ -59,6 +59,12 @@ python -m app
 4. **기록**은 적용 요청을 보내기 전에 먼저 남깁니다. 거절, 결과 미확인, 요청 수락을 구분합니다. 연결이 끊겨 확인되지 않거나 ‘요청 기록’에 머물면 다른 관리 도구에서도 먼저 상태를 대조하세요. 자동 재시도하지 않습니다.
 5. **이전 설정 복원**은 같은 UID의 마지막 변경 목표와 현재 설정이 일치하고 변경 전 기록이 있을 때 제공합니다. 이전 이미지, 크기, 포트와 복제본 수를 새 변경으로 다시 검토합니다. 삭제한 객체, 외부 데이터, 저장 장치와 서비스 트래픽은 복원하지 않습니다.
 
+### 검토 취소와 적용 결과 확인
+
+검토창의 취소, 닫기, Esc, 다시 편집은 서버에서 해당 검토를 폐기합니다. 다시 편집하면 입력값을 유지하고 다음 검토에 새 번호를 발급합니다. 잠그기는 그 세션의 남은 검토도 폐기합니다. 브라우저 강제 종료와 네트워크 단절 시에는 취소 요청이 도착하지 않을 수 있습니다. 원래의 3분 유효 시간이 지나면 사용할 수 없습니다.
+
+취소가 확인되지 않으면 적용 버튼을 비활성화합니다. **취소 재시도**로 응답을 다시 확인할 수 있습니다. **창만 닫기**는 서버 취소를 보장하지 않습니다. 적용이 먼저 수락된 경우 취소로 되돌릴 수 없습니다. 대상과 변경 기록을 대조하고 필요한 경우 이전 설정 복원을 새로 검토하세요. 취소한 검토는 배포 변경 기록이나 복원 후보를 추가하지 않습니다.
+
 ## 실행 조건과 기록
 
 나루가 구성한 단일 컨테이너 Deployment 형식만 변경합니다. 관리 라벨이 있어도 소유자 참조, 다른 Pod 설정, 추가 볼륨, 환경 변수, 일시 정지 등 허용 범위를 벗어나면 조회 전용입니다. 레이블은 소유권 인증 수단이 아닙니다. 다른 배포 도구, HPA 또는 GitOps가 제어하는 리소스와 섞지 마세요.
@@ -85,9 +91,10 @@ python -m app
 | `POST /api/plans/create` | name, image 필수. replicas 기본 2, port 기본 8080, profile 기본 small |
 | `POST /api/plans/update` | 위 다섯 값과 최신 version 모두 필요 |
 | `POST /api/plans/rollback`, `POST /api/plans/delete` | name, version 필요 |
+| `DELETE /api/plans/{ticket}` | 발급 세션에서 미사용 검토를 취소한다. 성공은 200과 `{"result":"cancelled"}`이다. 유효시간 내 최근 취소 최대 256건은 재확인할 수 있다. 이미 사용했거나 만료·확인 불가한 번호는 409다. |
 | `POST /api/plans/{ticket}/apply` | 검토 결과의 대상 이름을 확인한 후 `{"phrase":"sandbox/sample"}`처럼 입력 |
 
-`GET /list`와 `GET /status/{name}`은 인증 후 계속 사용할 수 있습니다. 과거의 즉시 변경 경로인 `POST /deploy`, `DELETE /delete/{name}`은 HTTP 410으로 종료합니다. 새 경로에서는 검토 결과의 변경 전후와 대상, 현재 상태를 사람이 확인한 후 적용하세요.
+`GET /list`와 `GET /status/{name}`은 인증 후 계속 사용할 수 있습니다. 최초 API 규칙에 따라 `/list`의 `replicas`는 목표 수, `/status/{name}`의 `replicas`는 관측된 실제 수입니다. 후자의 `desired`는 목표 수입니다. `/api/deployments/{name}`에서는 `item.replicas`가 목표 수, `item.actual`이 실제 수입니다. 과거의 즉시 변경 경로인 `POST /deploy`, `DELETE /delete/{name}`은 HTTP 410으로 종료합니다. 새 경로에서는 검토 결과의 변경 전후와 대상, 현재 상태를 사람이 확인한 후 적용하세요.
 
 ## 검사와 패키지 만들기
 
@@ -98,8 +105,8 @@ npx playwright install chromium
 npm test
 ```
 
-브라우저 검사는 Node.js 22, Python 가상환경 활성화를 기준으로 합니다. 설치된 Chrome은 `PLAYWRIGHT_CHANNEL=chrome npm test`로 사용합니다. `NARU_PYTHON`으로 Python 실행 경로를 바꿀 수 있고 `NARU_TEST_BINARY`로 빌드한 실행 파일을 검사할 수 있습니다. 브라우저 검사는 항상 임시 저장소의 연습 모드를 엽니다.
+브라우저 검사는 Node.js 22, Python 가상환경 활성화를 기준으로 합니다. 설치된 Chrome은 `PLAYWRIGHT_CHANNEL=chrome npm test`로 사용합니다. `NARU_PYTHON`으로 Python 실행 경로를 바꿀 수 있고 `NARU_TEST_BINARY`로 빌드한 실행 파일을 검사할 수 있습니다. 다른 엔진은 해당 브라우저를 설치한 뒤 `NARU_BROWSER=firefox` 또는 `NARU_BROWSER=webkit`을 지정합니다. 브라우저 검사는 항상 임시 저장소의 연습 모드를 엽니다.
 
 배포용 새 가상환경에서 `python -m pip install -r requirements-build.txt` 후 `python package.py`를 실행하세요. `dist/`에 현재 플랫폼용 ZIP을 만듭니다. 포함된 안내와 의존성 고지를 함께 보관하세요.
 
-1.0 검증에는 별도 로컬 Kubernetes 1.37 API 서버와 etcd도 사용했습니다. 읽기 전용 계정, 비저장 사전 검증, 복제본·이미지·자원 변경, 직전 설정 복원, 버전 불일치 거절, 삭제와 페이지 조회를 확인했습니다. API 서버만 가동한 검사로 실제 노드의 이미지 실행, 트래픽과 가용성은 다루지 않았습니다.
+이번 검토 취소와 복원 검사는 모의 작업대에서 수행했습니다. 기존 1.0 검증에는 별도 로컬 Kubernetes 1.37 API 서버와 etcd도 사용했습니다. 읽기 전용 계정, 비저장 사전 검증, 복제본·이미지·자원 변경, 직전 설정 복원, 버전 불일치 거절, 삭제와 페이지 조회를 확인했습니다. API 서버만 가동한 검사로 실제 노드의 이미지 실행, 트래픽과 가용성은 다루지 않았습니다.
