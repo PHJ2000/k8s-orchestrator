@@ -117,6 +117,8 @@ Kubernetes 1.34의 일회용 단일 노드와 별도 네임스페이스에서 �
 
 ## 검사와 패키지 만들기
 
+검토 만료와 취소 재시도 규칙은 `app/approvals.py`가 관리합니다. `Desk`는 동일한 잠금 안에서 승인권을 한 번만 사용하고 대상을 다시 조회한 후 소유자와 기한을 재확인합니다. 상태 필터와 변경 비교는 `display.js`, 배포 목록과 상세 표시는 `deployments.js`, 기록 표시와 CSV는 `journal.js`에서 관리합니다. `npm test`는 표시 규칙과 브라우저 흐름을 차례로 확인합니다.
+
 ```sh
 python -m unittest discover -s tests -v
 npm ci

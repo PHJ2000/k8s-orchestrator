@@ -12,6 +12,7 @@ from unittest.mock import patch
 import yaml
 from pydantic import ValidationError
 
+from app.approvals import WINDOW
 from app.manifests import contract, manifest, policy, status
 from app.planner import Desk
 from app.schemas import DeployRequest, DeskError, Target, Update
@@ -230,7 +231,7 @@ class Demo(unittest.TestCase):
 
     def test_timeout(self):
         p = self.plan()
-        self.elapsed += 181
+        self.elapsed += WINDOW + 1
         with self.assertRaises(DeskError):
             self.confirm(p)
         self.assertFalse(self.d.store.history())
@@ -310,8 +311,7 @@ class Demo(unittest.TestCase):
         plan = self.plan()
 
         def delayed(_):
-            self.elapsed += 181
-            return None
+            self.elapsed += WINDOW + 1
 
         with (
             patch.object(self.d.driver, "find", side_effect=delayed),
@@ -329,7 +329,6 @@ class Demo(unittest.TestCase):
 
         def logout(_):
             self.d.authorize = lambda _: False
-            return None
 
         with (
             patch.object(self.d.driver, "find", side_effect=logout),

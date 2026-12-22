@@ -36,6 +36,9 @@ class LocalHTTP(unittest.IsolatedAsyncioTestCase):
             "/",
             "/assets/desk.css",
             "/assets/desk.js",
+            "/assets/display.js",
+            "/assets/deployments.js",
+            "/assets/journal.js",
             "/assets/naru.svg",
             "/healthz",
         ]:
@@ -46,6 +49,8 @@ class LocalHTTP(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(response.headers["cache-control"], "no-store")
             self.assertNotIn(self.cfg.access, response.text)
+            if path.endswith(".js"):
+                self.assertIn("javascript", response.headers["content-type"])
         self.assertEqual((await self.client.get("/assets/unknown")).status_code, 404)
 
     async def test_private_and_origin(self):

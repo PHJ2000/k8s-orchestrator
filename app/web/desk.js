@@ -1,88 +1,14 @@
-"use strict";
+import { h, icon, kinds, sizes, dateTime, difference } from "./display.js";
+import {
+  metricsHtml, deploymentPage, rowsHtml, profileText, detailHtml,
+} from "./deployments.js";
+import { eventList, eventCsv } from "./journal.js";
+
 const $ = (id) => document.getElementById(id);
-const h = (value) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (c) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        c
-      ],
-  );
-const shapes = {
-  stop: "M22 12A10 10 0 1 1 2 12a10 10 0 0 1 20 0ZM9 9h6v6H9z",
-  box: "M3 7 12 2l9 5v10l-9 5-9-5ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5",
-  search: "M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Zm-2 6 6 6",
-  next: "m9 5 7 7-7 7",
-  prev: "m15 5-7 7 7 7",
-  plus: "M12 5v14M5 12h14",
-  close: "m6 6 12 12M6 18 18 6",
-  layers: "m12 2 10 5-10 5L2 7 12 2Zm-10 10 10 5 10-5M2 17l10 5 10-5",
-  lock: "M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3m-4 4v3",
-  info: "M22 12A10 10 0 1 1 2 12a10 10 0 0 1 20 0ZM12 11v6M12 7v.5",
-  check: "M22 12A10 10 0 1 1 2 12a10 10 0 0 1 20 0ZM7 12l3 3 7-7",
-  refresh: "M20 5v6h-6m6 0A8 8 0 1 0 19 16",
-  cycle:
-    "M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-4l3 5m-1 5a8.5 8.5 0 0 1-14 4l-3-5",
-  warn: "M12 3 2 21h20L12 3ZM12 10v4m0 3v.1",
-  grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
-  download: "M12 3v12m-5-5 5 5 5-5M4 15v6h16v-6",
-  undo: "M3 4v7h7M3 11a9 9 0 1 1 4 9",
-  edit: "m4 16 13-13 4 4L8 20l-5 1 1-5ZM14 6l4 4",
-  trash: "M4 6h16M6 6l1 15h10l1-15M9 5V3h6v2M10 10v7m4-7v7",
-};
-const icon = (name) =>
-  '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' +
-  shapes[name] +
-  '"/></svg>';
 document
   .querySelectorAll("[data-i]")
   .forEach((n) => (n.outerHTML = icon(n.dataset.i)));
-const states = {
-  ready: ["정상", "새 버전의 모든 복제본을 사용할 수 있습니다."],
-  pending: ["반영 대기", "컨트롤러가 최신 세대를 확인하기 전입니다."],
-  rolling: [
-    "배포 중",
-    "복제본이 새 설정으로 바뀌고 있습니다. 새 버전 수와 사용 가능 수를 확인하세요.",
-  ],
-  stopped: [
-    "중지",
-    "목표가 0개입니다. 설정에서 복제본 수를 늘리면 다시 시작합니다.",
-  ],
-  blocked: [
-    "확인 필요",
-    "진행 제한 시간을 넘겼거나 복제본 생성에 문제가 있습니다. 배포 이벤트와 실행 환경을 확인하세요.",
-  ],
-  paused: [
-    "일시 정지",
-    "진행이 일시 정지된 배포입니다. 원래 관리 도구에서 상태를 확인하세요.",
-  ],
-  deleting: [
-    "삭제 중",
-    "삭제가 요청되었습니다. 이름을 재사용하기 전에 목록에서 사라지는지 확인하세요.",
-  ],
-};
-const kinds = {
-  create: "생성",
-  update: "수정",
-  delete: "삭제",
-  rollback: "이전 설정 복원",
-  reset: "연습 초기화",
-};
-const outcomes = {
-  accepted: "요청 수락",
-  rejected: "거절",
-  unknown: "결과 미확인",
-  sent: "요청 기록",
-};
-const sizes = { small: "작게", medium: "보통", large: "크게" };
 const modes = { demo: "연습 공간", read: "조회 전용", apply: "실제 적용" };
-const views = [
-  ["all", "전체 배포", "layers"],
-  ["ready", "정상", "check"],
-  ["rolling", "배포 중", "cycle"],
-  ["blocked", "확인 필요", "warn"],
-  ["other", "중지·기타", "stop"],
-];
 const $dialog = $("modal");
 let session = "",
   data = null,
@@ -101,18 +27,6 @@ let session = "",
   currentLoad = 0,
   selectedLoad = 0,
   logRequest = 0;
-const countSize = 10;
-const dateTime = (when, day = true) =>
-  when
-    ? new Date(when).toLocaleString("ko-KR", {
-        month: day ? "2-digit" : undefined,
-        day: day ? "2-digit" : undefined,
-        hour: "2-digit",
-        minute: "2-digit",
-        second: day ? undefined : "2-digit",
-        hour12: false,
-      })
-    : "—";
 function toast(text) {
   $("message").textContent = text;
   $("message").hidden = !text;
@@ -244,31 +158,6 @@ $("lock").onclick = async () => {
       "탭에서 접속 정보를 지웠습니다. 서버 연결도 종료하려면 실행 중인 프로그램을 닫으세요.";
   }
 };
-const inScope = (group, phase) =>
-  group === "all" ||
-  group === phase ||
-  (group === "rolling" && phase === "pending") ||
-  (group === "other" && ["paused", "stopped", "deleting"].includes(phase));
-const filtered = () => {
-  const q = $("query").value.toLowerCase().trim();
-  return data.items.filter(
-    (it) =>
-      inScope(scope, it.phase) &&
-      (it.name + " " + it.image).toLowerCase().includes(q),
-  );
-};
-const badge = (it) =>
-  '<span class="pill ' + it.phase + '">' + states[it.phase][0] + "</span>";
-const chip = (it) =>
-  '<span class="pill ' +
-  (it.result === "accepted" ? "ready" : it.result) +
-  '">' +
-  outcomes[it.result] +
-  "</span>";
-const shortImage = (img) =>
-  img.includes("@sha256:")
-    ? "sha256:" + img.split("@sha256:").at(-1).slice(0, 12)
-    : img.split("/").at(-1).split(":").at(-1);
 function notice() {
   $("place").innerHTML =
     icon("grid") + "<span>" + h(data.namespace) + "</span>";
@@ -298,26 +187,7 @@ function notice() {
 }
 function metrics() {
   const focus = document.activeElement?.dataset?.scope;
-  $("metrics").innerHTML = views
-    .map(([id, label, ic]) => {
-      const count = data.items.filter((x) => inScope(id, x.phase)).length;
-      return (
-        '<button data-scope="' +
-        id +
-        '" aria-pressed="' +
-        (scope === id) +
-        '"><span><small>' +
-        label +
-        "</small><b>" +
-        count +
-        '</b></span><i class="' +
-        id +
-        '">' +
-        icon(ic) +
-        "</i></button>"
-      );
-    })
-    .join("");
+  $("metrics").innerHTML = metricsHtml(data.items, scope);
   $("metrics")
     .querySelectorAll("button")
     .forEach((el) => {
@@ -332,56 +202,21 @@ function metrics() {
 }
 function renderRows(refreshDetail = false, prefer = "") {
   if (!data) return;
-  const items = filtered();
-  const idx = items.findIndex((it) => it.name === prefer);
-  if (idx >= 0) pageNo = Math.floor(idx / countSize);
-  const max = Math.max(1, Math.ceil(items.length / countSize));
-  pageNo = Math.min(Math.max(0, pageNo), max - 1);
-  const start = countSize * pageNo;
-  const rows = items.slice(start, start + countSize);
+  const { rows, start, total, max, page, selection } = deploymentPage(
+    data.items, scope, $("query").value, pageNo, selected, prefer,
+  );
   const focus = document.activeElement?.dataset?.row;
-  if (idx >= 0) selected = prefer;
-  else if (!rows.some((it) => it.name === selected))
-    selected = rows[0]?.name || "";
-  $("count").textContent = items.length;
+  pageNo = page;
+  selected = selection;
+  $("count").textContent = total;
   $("pages").textContent =
     (rows.length ? start + 1 + "–" + (start + rows.length) : "0") +
     " / " +
-    items.length +
+    total +
     "개";
   $("prev").disabled = pageNo <= 0;
   $("next").disabled = pageNo >= max - 1;
-  $("rows").innerHTML = rows
-    .map(
-      (it) =>
-        '<button class="slot row" data-row="' +
-        h(it.name) +
-        '" aria-pressed="' +
-        (it.name === selected) +
-        '">' +
-        '<span class="id"><span class="cube">' +
-        icon("box") +
-        '</span><span class="cut"><b>' +
-        h(it.name) +
-        "</b><small>" +
-        h(shortImage(it.image)) +
-        "</small></span></span>" +
-        badge(it) +
-        '<span class="ready-count">' +
-        it.ready +
-        " / " +
-        it.replicas +
-        '<progress aria-hidden="true" max="' +
-        Math.max(it.replicas, 1) +
-        '" value="' +
-        Math.min(it.ready, it.replicas) +
-        '"></progress></span><span class="gen">#' +
-        it.generation +
-        "</span>" +
-        icon("next") +
-        "</button>",
-    )
-    .join("");
+  $("rows").innerHTML = rowsHtml(rows, selected);
   if (!rows.length) {
     $("rows").innerHTML =
       '<div class="empty">' +
@@ -449,124 +284,10 @@ async function loadDetail(name) {
       '<p class="error" role="alert">' + h(err.message) + "</p>";
   }
 }
-function profileText(size) {
-  const [cpu, mem] = data.profiles[size];
-  return sizes[size] + " · " + cpu + "m / " + mem + " MiB";
-}
-function verificationPanel(record) {
-  if (!record) return "";
-  const note = {
-    ready: "검토한 설정과 일치하며 모든 복제본을 사용할 수 있습니다.",
-    stopped: "검토한 설정과 일치하며 복제본이 0개입니다.",
-    replaced: "같은 이름으로 다른 배포가 만들어졌습니다. 이전 기록과 구분하세요.",
-    changed: "세대 또는 실행 설정이 달라졌습니다. 현재 명세를 확인하세요.",
-    legacy: "이전 기록에 적용 세대 정보가 없어 완료 여부를 대조할 수 없습니다.",
-    unknown: "요청 결과가 불분명합니다. 다시 적용하기 전에 클러스터와 대조하세요.",
-    blocked: "배포가 중단되었습니다. 이전 설정 복원 가능 여부를 확인하세요.",
-    pending: "요청이 수락되었습니다. 컨트롤러가 새 세대를 확인하기 전입니다.",
-    rolling: "설정이 일치합니다. 새 복제본이 준비되는 중입니다.",
-    deleting: "삭제 진행 중입니다. 목록에서 사라지는지 확인하세요.",
-    paused: "현재 배포가 일시 정지되었습니다.",
-  }[record.result];
-  const generation = record.generation == null ? "" : " · 요청 세대 " + record.generation;
-  const ok = ["ready", "stopped"].includes(record.result);
-  return (
-    '<div id="verification" role="status" class="verification' + (ok ? " complete" : "") + '">' +
-    "<strong>최근 요청 대조 · " + h(kinds[record.action]) + " #" + h(record.id) +
-    h(generation) + "</strong><p>" + h(note) + "</p>" +
-    '<button class="flat mini" id="verifyNow">지금 상태 확인</button></div>'
-  );
-}
 function renderDetail() {
-  const it = detail.item,
-    cur = it.current;
-  const mutable = cur && data.mode !== "read";
-  const rows = detail.history.slice(0, 2);
-  const info = [
-    ["생성 시각", dateTime(it.created)],
-    ["세대", it.observed + " / " + it.generation + " 확인"],
-  ];
-  if (cur)
-    info.unshift(
-      ["TCP 포트", cur.port],
-      ["자원 요청", profileText(cur.profile)],
-    );
-  else info.unshift(["컨테이너", it.count + "개"]);
-  const hint =
-    it.phase === "blocked" && data.mode === "demo"
-      ? "연습용 지연 사례입니다. 버전이나 크기를 바꿔 다시 진행해 보세요."
-      : states[it.phase][1];
-  const actions = mutable
-    ? '<button class="primary" id="edit">' + icon("edit") + "설정 변경</button>"
-    : "";
-  $("detail").innerHTML =
-    '<button class="flat" id="back">' +
-    icon("prev") +
-    "목록으로</button>" +
-    '<div class="side-title"><div><p class="muted mono">DEPLOYMENT</p><h2>' +
-    h(it.name) +
-    "</h2></div>" +
-    badge(it) +
-    "</div>" +
-    '<p class="description ' +
-    (it.phase === "blocked" ? "alert" : "") +
-    '">' +
-    hint +
-    "</p>" +
-    '<dl class="fields"><div class="image"><dt>이미지' +
-    (it.count > 1 ? " · 첫 컨테이너" : "") +
-    "</dt><dd>" +
-    h(it.image) +
-    "</dd></div>" +
-    info
-      .map(([a, b]) => "<div><dt>" + a + "</dt><dd>" + h(b) + "</dd></div>")
-      .join("") +
-    "</dl>" +
-    '<div class="stage">' +
-    [
-      ["목표", it.replicas],
-      ["새 버전", it.updated],
-      ["사용 가능", it.available_replicas],
-    ]
-      .map(([k, v]) => "<div>" + k + "<b>" + v + "</b></div>")
-      .join("") +
-    "</div>" +
-    verificationPanel(detail.verification) +
-    (cur
-      ? '<div class="actions">' +
-        actions +
-        '<button id="yaml">YAML 보기</button></div>'
-      : '<p class="muted minor">다른 도구가 관리하거나 나루의 실행 조건과 달라 조회만 가능합니다.</p>') +
-    (mutable
-      ? '<div class="card-actions mini">' +
-        (detail.previous
-          ? '<button class="flat" id="undo">' +
-            icon("undo") +
-            "이전 설정 복원</button>"
-          : "<span></span>") +
-        '<button class="flat danger-link" id="remove">' +
-        icon("trash") +
-        "삭제</button></div>"
-      : "") +
-    '<div class="side-log"><h3>최근 변경</h3>' +
-    (rows.length
-      ? rows
-          .map(
-            (r) =>
-              '<div class="minor"><span>' +
-              kinds[r.action] +
-              " · " +
-              dateTime(r.created) +
-              "</span>" +
-              chip(r) +
-              "</div>",
-          )
-          .join("") +
-        '<button id="logLink" class="mini flat">기록 전체 보기 ' +
-        icon("next") +
-        "</button>"
-      : '<p class="minor muted">이 작업대에서 요청한 변경이 없습니다.</p>') +
-    "</div>";
+  const it = detail.item;
+  const cur = it.current;
+  $("detail").innerHTML = detailHtml(data, detail);
   $("back").onclick = () => {
     const row = $("rows").querySelector("[aria-pressed=true]");
     row?.focus();
@@ -574,7 +295,7 @@ function renderDetail() {
   };
   if ($("verifyNow")) $("verifyNow").onclick = () => refresh(true, it.name);
   if (cur) $("yaml").onclick = () => yamlDialog(it.name, detail.yaml);
-  if (mutable) {
+  if (cur && data.mode !== "read") {
     $("edit").onclick = () => editDialog(cur, it.version);
     $("remove").onclick = () => previewTarget("delete", it);
     if (detail.previous)
@@ -638,34 +359,6 @@ function setView(value) {
   $(board ? "deployments" : "history").setAttribute("aria-current", "page");
   fault();
 }
-function difference(before, after) {
-  const keys = [
-    ["image", "이미지"],
-    ["replicas", "복제본"],
-    ["port", "포트"],
-    ["profile", "자원"],
-  ];
-  const display = (spec, k) =>
-    spec ? h(k === "profile" ? sizes[spec[k]] : spec[k]) : "—";
-  return (
-    '<div class="diff"><b>항목</b><b>이전</b><b>변경 후</b>' +
-    keys
-      .map(
-        ([k, label]) =>
-          "<small>" +
-          label +
-          "</small><span>" +
-          display(before, k) +
-          '</span><span class="' +
-          (before?.[k] !== after?.[k] ? "changed" : "") +
-          '">' +
-          display(after, k) +
-          "</span>",
-      )
-      .join("") +
-    "</div>"
-  );
-}
 async function loadEvents(name = "", before = null) {
   const req = ++logRequest;
   if (before === null) {
@@ -692,38 +385,7 @@ async function loadEvents(name = "", before = null) {
     byName = name;
     next = result.next;
     events.push(...result.events);
-    $("events").innerHTML =
-      events
-        .map(
-          (row) =>
-            '<details id="log-' +
-            row.id +
-            '" ' +
-            (open.has("log-" + row.id) ? "open" : "") +
-            '><summary class="event"><time class="minor muted" datetime="' +
-            h(row.created) +
-            '">' +
-            dateTime(row.created) +
-            "</time><b>" +
-            h(row.name) +
-            '</b><span class="action">' +
-            kinds[row.action] +
-            "</span>" +
-            chip(row) +
-            icon("next") +
-            "</summary>" +
-            (row.before || row.after
-              ? difference(row.before, row.after)
-              : "<p>연습 배포를 처음 상태로 되돌렸습니다.</p>") +
-            '<p class="minor muted">기록 번호 ' +
-            h(row.entry) +
-            (row.code ? " · " + h(row.code) : "") +
-            "</p></details>",
-        )
-        .join("") ||
-      '<div class="empty">' +
-        icon("layers") +
-        "<b>요청한 변경이 없습니다.</b></div>";
+    $("events").innerHTML = eventList(events, open);
     $("older").hidden = !next;
     $("export").disabled = !events.length;
     $("sync").textContent = events.length + "건 조회";
@@ -732,44 +394,9 @@ async function loadEvents(name = "", before = null) {
   }
 }
 function exportEvents() {
-  const csv = (row) =>
-    row
-      .map((x) => {
-        let s = String(x ?? "");
-        if (/^\s*[+@=-]/.test(s)) s = "'" + s;
-        return '"' + s.replaceAll('"', '""') + '"';
-      })
-      .join(",");
-  const fields = ["image", "replicas", "port", "profile"];
-  const values = [
-    [
-      "시각 UTC",
-      "대상",
-      "종류",
-      "결과",
-      "이전 이미지",
-      "이전 수",
-      "이전 포트",
-      "이전 자원",
-      "새 이미지",
-      "새 수",
-      "새 포트",
-      "새 자원",
-      "기록 번호",
-    ],
-    ...events.map((row) => [
-      row.created,
-      row.name,
-      kinds[row.action],
-      outcomes[row.result],
-      ...fields.map((k) => row.before?.[k]),
-      ...fields.map((k) => row.after?.[k]),
-      row.entry,
-    ]),
-  ];
   download(
     "naru-" + (data?.namespace || "log") + ".csv",
-    "\ufeff" + values.map(csv).join("\r\n") + "\r\n",
+    eventCsv(events),
     "text/csv;charset=utf-8",
   );
 }
@@ -922,7 +549,7 @@ function editDialog(existing = null, version = "", draft = null) {
             '" ' +
             (spec.profile === key ? "selected" : "") +
             ">" +
-            profileText(key) +
+            profileText(data.profiles, key) +
             "</option>",
         )
         .join("") +

@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import secrets
 import threading
 import time
 
 import yaml
 from pydantic import ValidationError
 
+from .approvals import WINDOW, Approvals
 from .k8s_manager import Cluster, Sandbox, conflict, missing, verify_target
 from .manifests import contract, manifest, policy, status
 from .schemas import PROFILE, DeployRequest, DeskError
 from .store import Store, stamp
-
-WINDOW = 180
 
 
 def yaml_for(spec, settings):
@@ -32,13 +30,17 @@ class Desk:
             if settings.mode == "demo"
             else Cluster(settings)
         )
-        self.pending = {}
         self.authorize = authorize
-        # Short-lived receipts let a lost cancellation response be retried
-        # without ever reporting an applied plan as cancelled.
-        self.cancelled = {}
+        self.approvals = Approvals(clock)
         self.lock = threading.RLock()
-        self.clock = clock
+
+    @property
+    def pending(self):
+        return self.approvals.pending
+
+    @property
+    def cancelled(self):
+        return self.approvals.cancelled
 
     def close(self):
         self.driver.close()
@@ -98,51 +100,64 @@ class Desk:
                 502,
             )
 
-    def _prune(self, now):
-        self.pending = {
-            key: p for key, p in self.pending.items() if p["deadline"] > now
-        }
-        self.cancelled = {
-            key: receipt for key, receipt in self.cancelled.items() if receipt[1] > now
-        }
-
     def _require_owner(self, owner):
         # Authentication may have expired while this request waited for a lock.
         if self.authorize is not None and not self.authorize(owner):
             raise DeskError("login", "다시 접속하세요.", 401)
 
-    def _current(self, ticket, owner):
-        plan = self.pending.get(ticket)
-        if not plan or plan["owner"] != owner:
-            raise DeskError(
-                "expired",
-                "사용했거나 취소·만료된 검토입니다. 배포 상태와 변경 기록을 확인하세요.",
-                409,
-            )
-        return plan
-
     def cancel(self, ticket, owner):
         with self.lock:
             self._require_owner(owner)
-            self._prune(self.clock())
-            receipt = self.cancelled.get(ticket)
-            if receipt and receipt[0] == owner:
-                return {"result": "cancelled"}
-            plan = self._current(ticket, owner)
-            del self.pending[ticket]
-            if len(self.cancelled) >= 256:
-                self.cancelled.pop(next(iter(self.cancelled)))
-            self.cancelled[ticket] = (owner, plan["deadline"])
+            self.approvals.cancel(ticket, owner)
             return {"result": "cancelled"}
 
     def discard_owner(self, owner):
         with self.lock:
-            self.pending = {
-                k: p for k, p in self.pending.items() if p["owner"] != owner
-            }
-            self.cancelled = {
-                k: v for k, v in self.cancelled.items() if v[0] != owner
-            }
+            self.approvals.discard_owner(owner)
+
+    def _changes(self, action, form, raw):
+        if action == "create":
+            if raw:
+                raise DeskError("exists", "같은 이름의 배포가 있습니다.", 409)
+            return None, policy(form, self.settings)
+        if not raw:
+            raise missing()
+        if raw["metadata"]["resourceVersion"] != form.version:
+            raise conflict()
+        old = contract(raw, self.settings)
+        if not old:
+            raise DeskError(
+                "external",
+                "이 작업대에서 관리하는 단일 컨테이너 배포만 변경할 수 있습니다.",
+                403,
+            )
+        if action == "delete":
+            return old, None
+        if action == "rollback":
+            attrs = self.store.previous(
+                raw["metadata"]["uid"], form.name, old.model_dump()
+            )
+            if not attrs:
+                raise DeskError(
+                    "no-rollback",
+                    "현재 설정과 연결된 이전 버전이 없습니다.",
+                    409,
+                )
+        elif action == "update":
+            attrs = form.model_dump(exclude={"version"})
+        else:
+            raise DeskError("action", "지원하지 않는 작업입니다.")
+        try:
+            new = policy(DeployRequest(**attrs), self.settings)
+        except ValidationError as exc:
+            raise DeskError(
+                "image",
+                "이미지 경로와 태그 또는 다이제스트를 확인하세요.",
+                422,
+            ) from exc
+        if old == new:
+            raise DeskError("unchanged", "변경된 항목이 없습니다.", 422)
+        return old, new
 
     def plan(self, action, form, owner):
         if self.settings.mode == "read":
@@ -150,50 +165,7 @@ class Desk:
         with self.lock:
             self._require_owner(owner)
             raw = self.driver.find(form.name)
-            old = None
-            new = None
-            if action == "create":
-                if raw:
-                    raise DeskError("exists", "같은 이름의 배포가 있습니다.", 409)
-                new = policy(form, self.settings)
-            else:
-                if not raw:
-                    raise missing()
-                if raw["metadata"]["resourceVersion"] != form.version:
-                    raise conflict()
-                old = contract(raw, self.settings)
-                if not old:
-                    raise DeskError(
-                        "external",
-                        "이 작업대에서 관리하는 단일 컨테이너 배포만 변경할 수 있습니다.",
-                        403,
-                    )
-                if action == "rollback":
-                    prev = self.store.previous(
-                        raw["metadata"]["uid"], form.name, old.model_dump()
-                    )
-                    if not prev:
-                        raise DeskError(
-                            "no-rollback",
-                            "현재 설정과 연결된 이전 버전이 없습니다.",
-                            409,
-                        )
-                    attrs = prev
-                elif action == "update":
-                    attrs = form.model_dump(exclude={"version"})
-                elif action != "delete":
-                    raise DeskError("action", "지원하지 않는 작업입니다.")
-                if action != "delete":
-                    try:
-                        new = policy(DeployRequest(**attrs), self.settings)
-                    except ValidationError as exc:
-                        raise DeskError(
-                            "image",
-                            "이미지 경로와 태그 또는 다이제스트를 확인하세요.",
-                            422,
-                        ) from exc
-                    if old == new:
-                        raise DeskError("unchanged", "변경된 항목이 없습니다.", 422)
+            old, new = self._changes(action, form, raw)
             meta = raw["metadata"] if raw else {}
             phrase = self.settings.namespace + "/" + form.name
             plan = {
@@ -210,17 +182,7 @@ class Desk:
                 result = self.driver.submit(plan, True)
                 self.check(result, plan, True)
             self._require_owner(owner)
-            now = self.clock()
-            self._prune(now)
-            if len(self.pending) >= 100:
-                raise DeskError(
-                    "busy",
-                    "검토 중인 변경이 너무 많습니다. 잠시 후 다시 시도하세요.",
-                    429,
-                )
-            ticket = secrets.token_urlsafe(24)
-            plan["deadline"] = now + WINDOW
-            self.pending[ticket] = plan
+            ticket = self.approvals.issue(plan)
             return {
                 **{
                     k: plan[k]
@@ -237,19 +199,12 @@ class Desk:
     def apply(self, ticket, phrase, owner):
         with self.lock:
             self._require_owner(owner)
-            self._prune(self.clock())
-            plan = self._current(ticket, owner)
-            if plan["phrase"] != phrase:
-                raise DeskError(
-                    "phrase", "대상 네임스페이스와 이름을 그대로 입력하세요.", 422
-                )
-            del self.pending[ticket]
+            plan = self.approvals.take(ticket, phrase, owner)
             verify_target(plan, self.driver.find(plan["name"]))
             # Target verification may block. Recheck authorization and expiry
             # before recording an intent or sending a mutating request.
             self._require_owner(owner)
-            if self.clock() >= plan["deadline"]:
-                raise DeskError("expired", "검토가 만료되었습니다. 다시 검토하세요.", 409)
+            self.approvals.require_unexpired(plan)
             entry = self.store.start(plan)
             try:
                 outcome = self.driver.submit(plan, False)
@@ -275,8 +230,7 @@ class Desk:
         if self.settings.mode != "demo" or phrase != "sandbox":
             raise DeskError("denied", "연습 작업대에서만 초기화할 수 있습니다.", 403)
         with self.lock:
-            self.pending.clear()
-            self.cancelled.clear()
+            self.approvals.clear()
             self.driver.reset()
             entry = self.store.start(
                 {"name": "sandbox", "action": "reset", "before": None, "after": None}

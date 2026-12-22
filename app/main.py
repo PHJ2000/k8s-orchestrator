@@ -196,9 +196,17 @@ def create_app(settings=None, driver=None, once=None):
 
     @api.get("/assets/{name}")
     def asset(name: str):
-        if name not in ("desk.css", "desk.js", "naru.svg"):
+        if name not in (
+            "desk.css",
+            "desk.js",
+            "display.js",
+            "deployments.js",
+            "journal.js",
+            "naru.svg",
+        ):
             raise DeskError("asset", "파일이 없습니다.", 404)
-        return FileResponse(WEB / name)
+        mime = "text/javascript" if name.endswith(".js") else None
+        return FileResponse(WEB / name, media_type=mime)
 
     @api.get("/healthz")
     def health():
