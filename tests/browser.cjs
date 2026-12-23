@@ -117,6 +117,7 @@ async function exercise(browser, url, key, width, home) {
   await fill("#memBudget", "4096");
   await has("#totals", "300m 초과");
   await has("#totals", "512 MiB 남음");
+  await has("#capacity", "다른 배포만으로 CPU 예산을 초과");
   const saved = await download("#saveDraft");
   const report = await download("#savePlan");
   assert.match(report, /"3000","4096","-300","512"/);
@@ -169,7 +170,31 @@ async function exercise(browser, url, key, width, home) {
   ok("계획 파일과 예산, 기존 계획 유지, 거부, 교체 후 CSV 동일");
   await page.selectOption("#targetName", "image-resizer");
   assert.equal(await page.inputValue("#targetCount"), "3");
+  await has("#capacity", "최대 0개");
+  assert.equal(await page.locator("[data-capacity]").count(), 0);
+  await fill("#cpuBudget", "3900");
+  await has("[data-capacity=small]", "7개로 계산");
+  await has("[data-capacity=medium]", "3개로 계산");
+  await has("[data-capacity=large]", "1개로 계산");
+  await upload(saved);
+  await wait("#useDraft");
+  await click("[data-capacity=medium]");
+  assert.ok(await page.isHidden("#proposed"));
+  assert.equal(await page.inputValue("#targetSize"), "medium");
+  assert.equal(await page.inputValue("#targetCount"), "3");
+  assert.deepEqual(await firstRow("#totals"), ["3800", "3750", "-50"]);
+  await has("#totals", "128 MiB 남음");
+  assert.match(
+    await download("#savePlan"),
+    /"image-resizer","2","large".+"3","medium","750"/,
+  );
+  await page.selectOption("#targetName", "weekly-report");
+  assert.equal(await page.inputValue("#targetCount"), "2");
+  await fill("#cpuBudget", "-1");
+  assert.ok(await page.isHidden("#capacity"));
   await click("#clearPlan");
+  assert.ok(await page.isHidden("#capacity"));
+  ok("현재 계획을 제외한 예산과 크기별 상한, 미리보기 해제와 CSV");
   assert.deepEqual(await firstRow("#totals"), ["3800", "3800", "0"]);
   await fill("#targetCount", "0");
   await click("#cancel");

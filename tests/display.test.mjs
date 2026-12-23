@@ -295,3 +295,79 @@ test("긴 이름의 배포 1,000개를 한 파일에서 손실 없이 비교한�
     [15000000, 15360000, 45000000, 30720000],
   );
 });
+
+import { capacity, renderCapacity } from "../app/web/capacity.js";
+
+test("예산이 없으면 생략하고 단일 예산·상한·복합 제약은 정수 단위로 비교한다", () => {
+  const plan = forecast(sample);
+  const caps = (cpu, mem) => capacity(sample, plan, "first", [cpu, mem]);
+  assert.equal(caps(null, null), null);
+  assert.deepEqual(caps(399, null).options[0], {
+    profile: "small",
+    replicas: 3,
+    binding: ["CPU"],
+    remaining: [99, null],
+  });
+  assert.deepEqual(caps(null, 512).options[0], {
+    profile: "small",
+    replicas: 4,
+    binding: ["메모리", "복제본 상한"],
+    remaining: [null, 0],
+  });
+  assert.deepEqual(caps(5000, 6000).options[1].binding, ["복제본 상한"]);
+  assert.deepEqual(caps(1000, 1100).options[1], {
+    profile: "large",
+    replicas: 2,
+    binding: ["CPU", "메모리"],
+    remaining: [0, 76],
+  });
+  assert.throws(() => capacity(sample, plan, "unknown", [0, 0]), RangeError);
+  assert.throws(() => caps(0.1, null), RangeError);
+});
+
+test("다른 배포의 계획을 유지하고 0개 가능과 예산 초과를 구분한다", () => {
+  const edits = new Map([
+    ["first", { replicas: 1, profile: "small" }],
+    ["second", { replicas: 3, profile: "large" }],
+  ]);
+  const plan = forecast(sample, edits);
+  const blocked = capacity(sample, plan, "first", [1499, 1535]);
+  assert.deepEqual(blocked, { exceeded: ["CPU", "메모리"], options: [] });
+  assert.match(renderCapacity("first", blocked), /0개로 줄여도/);
+  const none = capacity(sample, plan, "first", [1500, 1536]);
+  assert.ok(none.options.every((opt) => opt.replicas === 0));
+  const html = renderCapacity("<first>", none);
+  assert.match(html, /최대 0개/);
+  assert.doesNotMatch(html, /<button|<first>|secret/);
+  assert.deepEqual(
+    capacity(sample, plan, "second", [600, 640]).options[1].remaining,
+    [0, 0],
+  );
+  assert.deepEqual(forecast(sample, edits), plan);
+});
+
+test("가용 수량과 한 개 더 많은 수량을 실제 합산식으로 대조한다", () => {
+  for (const cpu of [null, 0, 100, 499, 1000, 1100, 1500, 1000000000]) {
+    for (const mem of [null, 0, 127, 128, 512, 1024, 1200, 2048]) {
+      if (cpu === null && mem === null) continue;
+      for (const name of ["first", "second"]) {
+        const fits = (profile, replicas) => {
+          const result = forecast(
+            sample,
+            new Map([[name, { profile, replicas }]]),
+          );
+          return compareBudget(result, [cpu, mem]).every(
+            (v) => v === null || v >= 0,
+          );
+        };
+        const answer = capacity(sample, forecast(sample), name, [cpu, mem]);
+        assert.equal(answer.options.length === 0, !fits("small", 0));
+        for (const opt of answer.options) {
+          assert.ok(fits(opt.profile, opt.replicas));
+          if (opt.replicas < sample.maxReplicas)
+            assert.ok(!fits(opt.profile, opt.replicas + 1));
+        }
+      }
+    }
+  }
+});

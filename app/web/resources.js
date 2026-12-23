@@ -6,6 +6,7 @@ import {
   validateTarget,
   fileLimit,
 } from "./plan-file.js";
+import { capacity, renderCapacity } from "./capacity.js";
 import { csvText, dateTime, h, icon, sizes } from "./display.js";
 
 // Keep the server's PROFILE tuple order for calculations, previews and exports.
@@ -144,6 +145,7 @@ export function showForecast(data, selected, { modal, download }) {
       <label>메모리 요청 예산 (MiB)<input id="memBudget" type="number" min="0" step="1" placeholder="선택"></label>
     </div>
     <div id="totals" role="status" aria-atomic="true"></div>
+    <section id="capacity" class="capacity" aria-label="예산별 최대 복제본 수" hidden></section>
     <p class="minor muted">목표 복제본 기준입니다. 실제 사용량, 교체 중 추가 자원과 노드 여유는 포함하지 않습니다.</p>
     <div class="forecast-files">
       <input type="file" id="draftFile" accept=".json,application/json" hidden>
@@ -195,8 +197,11 @@ export function showForecast(data, selected, { modal, download }) {
       ) + `<div class="balances">${notes.join("")}</div>`
     );
   }
+  const panel = field("capacity");
   const recalculate = () => {
     forgetPending();
+    panel.hidden = true;
+    panel.replaceChildren();
     const next = { replicas: count.valueAsNumber, profile: size.value };
     const current = specs.get(name.value);
     const invalid = !count.validity.valid;
@@ -214,7 +219,24 @@ export function showForecast(data, selected, { modal, download }) {
     name.selectedOptions[0].textContent =
       name.value + (changed ? " · 변경" : "");
     try {
-      totals.innerHTML = render(forecast(data, edits), budgets(), edits.size);
+      const plan = forecast(data, edits);
+      const limits = budgets();
+      totals.innerHTML = render(plan, limits, edits.size);
+      const result = capacity(data, plan, name.value, limits);
+      if (result) {
+        panel.innerHTML = renderCapacity(name.value, result);
+        panel.hidden = false;
+        for (const option of result.options) {
+          if (!option.replicas) continue;
+          panel.querySelector(`[data-capacity="${option.profile}"]`).onclick =
+            () => {
+              size.value = option.profile;
+              count.value = option.replicas;
+              recalculate();
+              count.focus();
+            };
+        }
+      }
       save.disabled = draft.disabled = false;
     } catch (error) {
       totals.textContent = error.message;

@@ -203,6 +203,7 @@ def create_app(settings=None, driver=None, once=None):
             "deployments.js",
             "journal.js",
             "resources.js",
+            "capacity.js",
             "plan-file.js",
             "naru.svg",
         ):

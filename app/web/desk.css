@@ -1528,3 +1528,43 @@ dialog h2 {
     grid-template-columns: minmax(0,1fr);
   }
 }
+
+.capacity {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.capacity h3 {
+  font-size: 15px;
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+.capacity ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.capacity li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  font-size: 14px;
+  border-top: 1px solid var(--line);
+}
+.capacity li:last-child {
+  padding-bottom: 0;
+}
+.capacity span {
+  display: block;
+  font-size: 13px;
+}
+.capacity strong {
+  color: var(--action);
+}
+.capacity .over {
+  color: var(--red);
+  margin: 0;
+}
