@@ -31,16 +31,18 @@ class Desk:
             else Cluster(settings)
         )
         self.authorize = authorize
-        self.approvals = Approvals(clock)
+        self._approvals = Approvals(clock)
         self.lock = threading.RLock()
 
     @property
     def pending(self):
-        return self.approvals.pending
+        with self.lock:
+            return self._approvals.pending
 
     @property
     def cancelled(self):
-        return self.approvals.cancelled
+        with self.lock:
+            return self._approvals.cancelled
 
     def close(self):
         self.driver.close()
@@ -108,12 +110,12 @@ class Desk:
     def cancel(self, ticket, owner):
         with self.lock:
             self._require_owner(owner)
-            self.approvals.cancel(ticket, owner)
+            self._approvals.cancel(ticket, owner)
             return {"result": "cancelled"}
 
     def discard_owner(self, owner):
         with self.lock:
-            self.approvals.discard_owner(owner)
+            self._approvals.discard_owner(owner)
 
     def _changes(self, action, form, raw):
         if action == "create":
@@ -182,7 +184,7 @@ class Desk:
                 result = self.driver.submit(plan, True)
                 self.check(result, plan, True)
             self._require_owner(owner)
-            ticket = self.approvals.issue(plan)
+            ticket = self._approvals.issue(plan)
             return {
                 **{
                     k: plan[k]
@@ -199,12 +201,12 @@ class Desk:
     def apply(self, ticket, phrase, owner):
         with self.lock:
             self._require_owner(owner)
-            plan = self.approvals.take(ticket, phrase, owner)
+            plan = self._approvals.take(ticket, phrase, owner)
             verify_target(plan, self.driver.find(plan["name"]))
             # Target verification may block. Recheck authorization and expiry
             # before recording an intent or sending a mutating request.
             self._require_owner(owner)
-            self.approvals.require_unexpired(plan)
+            self._approvals.require_unexpired(plan)
             entry = self.store.start(plan)
             try:
                 outcome = self.driver.submit(plan, False)
@@ -230,7 +232,7 @@ class Desk:
         if self.settings.mode != "demo" or phrase != "sandbox":
             raise DeskError("denied", "연습 작업대에서만 초기화할 수 있습니다.", 403)
         with self.lock:
-            self.approvals.clear()
+            self._approvals.clear()
             self.driver.reset()
             entry = self.store.start(
                 {"name": "sandbox", "action": "reset", "before": None, "after": None}

@@ -217,6 +217,33 @@ class Demo(unittest.TestCase):
             self.confirm(plan)
         self.assertEqual(self.d.detail("sample")["verification"]["result"], "unknown")
 
+    def test_plan_and_queue_reads_cannot_edit_reviewed_changes(self):
+        plan = self.plan()
+        ticket = plan["ticket"]
+        expected = self.spec.replicas
+        plan["after"]["replicas"] = expected + 1
+        self.assertEqual(self.d.pending[ticket]["after"]["replicas"], expected)
+        snapshot = self.d.pending
+        snapshot[ticket]["after"]["replicas"] = expected + 2
+        snapshot[ticket]["owner"] = "other"
+        snapshot.clear()
+        self.assertEqual(self.d.pending[ticket]["owner"], "me")
+        self.confirm(plan)
+        actual = self.d.driver.find("sample")
+        self.assertEqual(actual["spec"]["replicas"], expected)
+        self.assertNotIn(ticket, self.d.pending)
+
+    def test_clearing_a_cancelled_snapshot_does_not_break_safe_retry(self):
+        plan = self.plan()
+        ticket = plan["ticket"]
+        self.d.cancel(ticket, "me")
+        snapshot = self.d.cancelled
+        snapshot.clear()
+        self.assertIn(ticket, self.d.cancelled)
+        self.assertEqual(self.d.cancel(ticket, "me"), {"result": "cancelled"})
+        with self.assertRaises(DeskError):
+            self.confirm(plan)
+
     def test_approval_is_explicit(self):
         p = self.plan()
         self.assertIsNone(self.d.driver.find("sample"))
