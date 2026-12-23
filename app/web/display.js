@@ -169,3 +169,15 @@ export function difference(before, after) {
     "</div>"
   );
 }
+
+export function csvText(values) {
+  const csv = (row) =>
+    row
+      .map((x) => {
+        let s = String(x ?? "");
+        if (/^\s*[+@=-]/.test(s)) s = "'" + s;
+        return '"' + s.replaceAll('"', '""') + '"';
+      })
+      .join(",");
+  return "\ufeff" + values.map(csv).join("\r\n") + "\r\n";
+}

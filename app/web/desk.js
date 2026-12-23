@@ -1,7 +1,8 @@
-import { h, icon, kinds, sizes, dateTime, difference } from "./display.js";
+import { h, icon, kinds, dateTime, difference } from "./display.js";
 import {
-  metricsHtml, deploymentPage, rowsHtml, profileText, detailHtml,
+  metricsHtml, deploymentPage, rowsHtml, detailHtml,
 } from "./deployments.js";
+import { allocation, profileOptions, resourceTable, showForecast } from "./resources.js";
 import { eventList, eventCsv } from "./journal.js";
 
 const $ = (id) => document.getElementById(id);
@@ -183,6 +184,7 @@ function notice() {
       ? '<button class="flat mini" id="reset">연습 초기화</button>'
       : "");
   if ($("reset")) $("reset").onclick = resetDialog;
+  $("plan").hidden = tab !== "board";
   $("create").hidden = data.mode === "read" || tab !== "board";
 }
 function metrics() {
@@ -349,6 +351,7 @@ function setView(value) {
   $("board").hidden = value !== "board";
   $("logbook").hidden = value === "board";
   $("viewTitle").textContent = value === "board" ? "배포 현황" : "변경 기록";
+  $("plan").hidden = value !== "board" || !data;
   $("create").hidden = value !== "board" || !data || data.mode === "read";
   $("export").hidden = value === "board";
   $("export").disabled = true;
@@ -541,36 +544,20 @@ function editDialog(existing = null, version = "", draft = null) {
       spec.port +
       '"></label></div>' +
       '<label>복제본당 자원 요청<select id="profile">' +
-      Object.keys(sizes)
-        .map(
-          (key) =>
-            '<option value="' +
-            key +
-            '" ' +
-            (spec.profile === key ? "selected" : "") +
-            ">" +
-            profileText(data.profiles, key) +
-            "</option>",
-        )
-        .join("") +
+      profileOptions(data.profiles, spec.profile) +
       '</select><span class="minor muted" id="limits"></span></label>' +
       buttons("변경 검토") +
       "</form>",
   );
   const limits = () => {
-    const nums = data.profiles[$("profile").value];
-    const n = $("replicas").valueAsNumber;
-    $("limits").textContent =
-      "한도 " +
-      nums[2] +
-      "m / " +
-      nums[3] +
-      " MiB" +
-      (Number.isInteger(n) && n >= 0 && n <= data.maxReplicas
-        ? n
-          ? " · 전체 요청 " + nums[0] * n + "m / " + nums[1] * n + " MiB"
-          : " · 0개로 설정하면 중지됩니다."
-        : "");
+    const profile = $("profile").value, replicas = $("replicas").valueAsNumber;
+    const [, ,cpuMax, memMax] = data.profiles[profile];
+    let label = `개당 한도 ${cpuMax}m / ${memMax} MiB`;
+    if (Number.isInteger(replicas) && replicas >= 0 && replicas <= data.maxReplicas) {
+      const [cpu, mem] = allocation(data.profiles, { profile, replicas });
+      label += replicas ? ` · 전체 요청 ${cpu}m / ${mem} MiB` : " · 0개로 설정하면 중지됩니다.";
+    }
+    $("limits").textContent = label;
   };
   $("replicas").oninput = limits;
   $("profile").onchange = limits;
@@ -644,6 +631,9 @@ function approveDialog(plan, back) {
       h(plan.name) +
       "</h3>" +
       difference(plan.before, plan.after) +
+      resourceTable("이 배포의 목표 자원", allocation(data.profiles, plan.before),
+        allocation(data.profiles, plan.after)) +
+      '<p class="hint muted minor">교체 중 추가 사용량은 제외한 목표 복제본 기준입니다.</p>' +
       (plan.yaml
         ? '<details><summary>적용할 YAML 보기</summary><pre tabindex="0">' +
           h(plan.yaml) +
@@ -784,6 +774,7 @@ $("history").onclick = () => {
   loadEvents();
 };
 $("refresh").onclick = () => refresh(true);
+$("plan").onclick = () => showForecast(data, selected, { modal, download });
 $("create").onclick = () => editDialog();
 $("export").onclick = exportEvents;
 $("filterEvents").onsubmit = (e) => {

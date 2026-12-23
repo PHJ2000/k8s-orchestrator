@@ -1,5 +1,6 @@
 import {
   h,
+  csvText,
   icon,
   kinds,
   outcomes,
@@ -45,14 +46,6 @@ export function eventList(events, open) {
 }
 
 export function eventCsv(events) {
-  const csv = (row) =>
-    row
-      .map((x) => {
-        let s = String(x ?? "");
-        if (/^\s*[+@=-]/.test(s)) s = "'" + s;
-        return '"' + s.replaceAll('"', '""') + '"';
-      })
-      .join(",");
   const fields = ["image", "replicas", "port", "profile"];
   const values = [
     [
@@ -80,5 +73,5 @@ export function eventCsv(events) {
       row.entry,
     ]),
   ];
-  return "\ufeff" + values.map(csv).join("\r\n") + "\r\n";
+  return csvText(values);
 }

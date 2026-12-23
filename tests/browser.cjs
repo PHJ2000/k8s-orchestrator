@@ -68,6 +68,60 @@ async function exercise(browser, url, key, width, home) {
   if (width < 940)
     assert.ok((await page.locator("#detail").boundingBox()).y < 340);
   ok("로그인, 상태 필터, 검색과 선택");
+  const download = async (sel) => {
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      click(sel),
+    ]);
+    const dest = join(home, file.suggestedFilename());
+    await file.saveAs(dest);
+    return readFile(dest, "utf8");
+  };
+  let writes = 0;
+  const countWrites = (req) => {
+    if (req.url().startsWith(url + "api/") && req.method() !== "GET") writes++;
+  };
+  page.on("request", countWrites);
+  await click("#plan");
+  const firstRow = (parent) =>
+    page.locator(parent + " tbody tr:first-child td").allTextContents();
+  assert.equal(await page.inputValue("#targetName"), "image-resizer");
+  assert.deepEqual(await firstRow("#totals"), ["3800", "3800", "0"]);
+  await fill("#targetCount", "0.5");
+  await has("#totals", "정수");
+  assert.ok(await page.isDisabled("#savePlan"));
+  assert.ok(await page.isDisabled("#targetName"));
+  await fill("#targetCount", "3");
+  await page.selectOption("#targetSize", "small");
+  assert.deepEqual(await firstRow("#totals"), ["3800", "3100", "-700"]);
+  await page.selectOption("#targetName", "weekly-report");
+  await fill("#targetCount", "2");
+  await has("#totals caption", "2개 변경");
+  assert.deepEqual(await firstRow("#totals"), ["3800", "3300", "-500"]);
+  assert.equal(
+    await page
+      .locator("#modal")
+      .evaluate((el) => el.scrollWidth > el.clientWidth + 1),
+    false,
+  );
+  const simulation = await download("#savePlan");
+  assert.match(simulation, /"image-resizer","2","large".+"3","small","300"/);
+  assert.match(simulation, /"합계".+"3300","3584"/);
+  assert.ok(
+    !simulation.includes(key) && !simulation.includes("registry.example.com"),
+  );
+  await page.selectOption("#targetName", "image-resizer");
+  assert.equal(await page.inputValue("#targetCount"), "3");
+  await click("#clearPlan");
+  assert.deepEqual(await firstRow("#totals"), ["3800", "3800", "0"]);
+  await fill("#targetCount", "0");
+  await click("#cancel");
+  await click("#plan");
+  assert.equal(await page.inputValue("#targetCount"), "2");
+  await page.keyboard.press("Escape");
+  page.off("request", countWrites);
+  assert.equal(writes, 0);
+  ok("계획 계산과 제외, 복수 배포, 입력 검증, CSV와 초기화 중 변경 요청 0건");
   const name = "trial-" + width;
   await click("#create");
   await fill("#name", name);
@@ -78,6 +132,7 @@ async function exercise(browser, url, key, width, home) {
   await fill("#image", "registry.example.com/team/alpha:1.0");
   await click("#submit");
   await wait("#apply");
+  assert.deepEqual(await firstRow("#modal"), ["0", "200", "+200"]);
   await discarded(() => click("#return"));
   await fill("#replicas", "3");
   await click("#submit");
@@ -87,20 +142,13 @@ async function exercise(browser, url, key, width, home) {
   await has("#detail h2", name);
   await has("#verification", "최근 요청 대조 · 생성");
   await Promise.all([
-    page.waitForResponse((res) => res.url().endsWith("/api/deployments/" + name)),
+    page.waitForResponse((res) =>
+      res.url().endsWith("/api/deployments/" + name),
+    ),
     click("#verifyNow"),
   ]);
   await has("#verification", "요청 세대 1");
   await click("#yaml");
-  const download = async (sel) => {
-    const [file] = await Promise.all([
-      page.waitForEvent("download"),
-      click(sel),
-    ]);
-    const dest = join(home, file.suggestedFilename());
-    await file.saveAs(dest);
-    return readFile(dest, "utf8");
-  };
   const yaml = await download("#save");
   assert.match(yaml, /replicas: 3/);
   assert.ok(!yaml.includes(key));
@@ -114,6 +162,7 @@ async function exercise(browser, url, key, width, home) {
   await has("#detail .image", "alpha:2.0");
   await click("#undo");
   await wait("#apply");
+  assert.deepEqual(await firstRow("#modal"), ["300", "300", "0"]);
   await discarded(() => page.keyboard.press("Escape"));
   await has("#detail .image", "alpha:2.0");
   await click("#undo");
@@ -125,6 +174,8 @@ async function exercise(browser, url, key, width, home) {
   await has("#detail .image", "alpha:1.0");
   await has("#verification", "최근 요청 대조 · 이전 설정 복원");
   await click("#remove");
+  await wait("#phrase");
+  assert.deepEqual(await firstRow("#modal"), ["300", "0", "-300"]);
   await fill("#phrase", "not-the-target");
   await click("#apply");
   await wait("#dialogError:not(:empty)");
@@ -159,6 +210,7 @@ async function exercise(browser, url, key, width, home) {
     .waitFor({ state: "detached" });
   ok("수정, 이전 설정 복원, 삭제 취소와 대상 확인");
   await click("#history");
+  assert.ok(await page.isHidden("#plan"));
   await fill("#eventName", name);
   await click("#filterEvents button");
   await wait("#events details:first-child");
@@ -173,6 +225,23 @@ async function exercise(browser, url, key, width, home) {
   await fill("#resetPhrase", "sandbox");
   await click("#resetForm button[type=submit]");
   await wait("#message");
+  // Only change the demo response seen by this browser. No cluster credentials.
+  await page.route("**/api/desk", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.mode = "read";
+    json.items.find((it) => it.name === "image-resizer").current = null;
+    await route.fulfill({ response, json });
+  });
+  await page.reload();
+  await has("#env", "조회 전용");
+  assert.ok(await page.isHidden("#create"));
+  await click("#plan");
+  await has("#content", "계산 제외 1개");
+  assert.deepEqual(await firstRow("#totals"), ["2800", "2800", "0"]);
+  assert.equal(await page.locator("#targetName option").count(), 4);
+  await click("#cancel");
+  ok("조회 전용과 계산에서 제외한 배포");
   const previous = await page.evaluate(() =>
     sessionStorage.getItem("naru.session"),
   );

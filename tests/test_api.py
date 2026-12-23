@@ -39,6 +39,7 @@ class LocalHTTP(unittest.IsolatedAsyncioTestCase):
             "/assets/display.js",
             "/assets/deployments.js",
             "/assets/journal.js",
+            "/assets/resources.js",
             "/assets/naru.svg",
             "/healthz",
         ]:

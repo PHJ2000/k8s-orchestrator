@@ -1402,3 +1402,85 @@ dialog h2 {
 }
 .verification p { margin: 4px 0; color: var(--muted); }
 .verification button { padding: 4px 0; color: var(--action); }
+
+.forecast {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.forecast-fields {
+  display: grid;
+  grid-template-columns: minmax(84px, 1fr) 2fr;
+  gap: 14px;
+}
+.forecast :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+#content .forecast .notice {
+  margin-bottom: 0;
+}
+.resource-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  text-align: right;
+  margin-bottom: 16px;
+}
+.resource-table caption {
+  text-align: left;
+  padding-bottom: 8px;
+  font-weight: 700;
+}
+.resource-table :is(th, td) {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.resource-table :is(th, td):first-child {
+  text-align: left;
+}
+.resource-table th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.resource-table thead {
+  background: var(--bg);
+}
+.resource-table .changed {
+  background: var(--tint);
+  color: var(--action);
+  font-weight: 700;
+}
+#totals {
+  color: var(--red);
+}
+#totals table {
+  color: var(--fg);
+  margin-bottom: 0;
+}
+@media (max-width: 560px) {
+  .head {
+    flex-wrap: wrap;
+  }
+  .head .flex {
+    flex-wrap: wrap;
+  }
+  .forecast-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .resource-table {
+    font-size: 12px;
+    table-layout: fixed;
+  }
+  .resource-table :is(th, td) {
+    padding: 6px 3px;
+  }
+  .resource-table th:first-child {
+    width: 35%;
+    word-break: keep-all;
+  }
+  .forecast .dialog-end button {
+    flex: auto;
+  }
+}

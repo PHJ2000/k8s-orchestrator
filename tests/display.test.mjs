@@ -126,3 +126,76 @@ test("선호 대상을 포함한 쪽을 선택하고 목록이 줄면 마지막 
     start: 0,
   });
 });
+
+import {
+  allocation,
+  forecast,
+  forecastCsv,
+  resourceTable,
+  showForecast,
+} from "../app/web/resources.js";
+
+const sample = {
+  at: "2026-12-12T00:00:00Z",
+  namespace: "sandbox",
+  profiles: { small: [100, 128, 300, 256], large: [500, 512, 1500, 1024] },
+  maxReplicas: 4,
+  items: [
+    {
+      name: "first",
+      current: { replicas: 2, profile: "large", image: "secret:v1" },
+    },
+    { name: "second", current: { replicas: 0, profile: "small" } },
+    { name: "unknown", current: null },
+  ],
+};
+
+test("여러 배포를 합산하고 관리 밖 대상과 관측값은 제외한다", () => {
+  const before = structuredClone(sample);
+  const plan = forecast(
+    sample,
+    new Map([
+      ["first", { replicas: 0, profile: "large" }],
+      ["second", { replicas: 4, profile: "small" }],
+      ["unknown", { replicas: 4, profile: "large" }],
+    ]),
+  );
+  assert.equal(plan.excluded, 1);
+  assert.deepEqual(plan.before, [1000, 1024, 3000, 2048]);
+  assert.deepEqual(plan.after, [400, 512, 1200, 1024]);
+  assert.deepEqual(plan.rows[0].to, allocation(sample.profiles, null));
+  assert.deepEqual(sample, before);
+  const csv = forecastCsv({ ...sample, namespace: "=x" }, plan);
+  assert.ok(csv.includes('"\u0027=x","1"'));
+  assert.ok(!csv.includes("secret") && !csv.includes("unknown"));
+  assert.match(csv, /"합계","","","1000".+"400","512","1200","1024"\r\n$/);
+});
+
+test("입력 오류를 합계에 섞지 않고 증감 부호와 제목을 안전하게 표시한다", () => {
+  for (const replicas of [1.5, NaN, -1, 5]) {
+    assert.throws(
+      () =>
+        forecast(sample, new Map([["first", { replicas, profile: "small" }]])),
+      RangeError,
+    );
+  }
+  const html = resourceTable("<계획>", [0, 10, 1, 1], [12, 2, 1, 1]);
+  assert.match(html, /&lt;계획&gt;/);
+  assert.match(html, />\+12</);
+  assert.match(html, />-8</);
+});
+
+test("조회 전용의 관리 밖 대상만 있으면 가짜 0 합계를 제시하지 않는다", () => {
+  let view;
+  showForecast(
+    { ...sample, mode: "read", items: [sample.items.at(-1)] },
+    "unknown",
+    {
+      modal: (_, body) => {
+        view = body;
+      },
+    },
+  );
+  assert.match(view, /계산 제외 1개/);
+  assert.doesNotMatch(view, /savePlan|<table/);
+});

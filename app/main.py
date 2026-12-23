@@ -202,6 +202,7 @@ def create_app(settings=None, driver=None, once=None):
             "display.js",
             "deployments.js",
             "journal.js",
+            "resources.js",
             "naru.svg",
         ):
             raise DeskError("asset", "파일이 없습니다.", 404)

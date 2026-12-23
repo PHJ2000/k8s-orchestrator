@@ -3,7 +3,6 @@ import {
   icon,
   states,
   kinds,
-  sizes,
   dateTime,
   inScope,
   filterItems,
@@ -12,6 +11,8 @@ import {
   shortImage,
   verificationPanel,
 } from "./display.js";
+
+import { profileText } from "./resources.js";
 
 const views = [
   ["all", "전체 배포", "layers"],
@@ -105,10 +106,6 @@ export function rowsHtml(rows, selected) {
     )
     .join("");
 }
-export function profileText(profiles, size) {
-  const [cpu, mem] = profiles[size];
-  return sizes[size] + " · " + cpu + "m / " + mem + " MiB";
-}
 export function detailHtml(data, detail) {
   const it = detail.item,
     cur = it.current;
@@ -121,7 +118,7 @@ export function detailHtml(data, detail) {
   if (cur)
     info.unshift(
       ["TCP 포트", cur.port],
-      ["자원 요청", profileText(data.profiles, cur.profile)],
+      ["개당 요청", profileText(data.profiles, cur.profile)],
     );
   else info.unshift(["컨테이너", it.count + "개"]);
   const hint =
