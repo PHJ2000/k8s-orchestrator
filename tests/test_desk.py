@@ -160,6 +160,34 @@ class Demo(unittest.TestCase):
         )
         self.assertEqual(sum(bool(r["current"]) for r in rows), 5)
 
+    def test_forecast_survives_status_updates_but_rejects_replaced_or_resized_targets(
+        self,
+    ):
+        initial = self.d.summary()["resourceBaseline"]
+        self.assertRegex(initial, r"^[0-9a-f]{64}$")
+        rows = list(reversed(self.d.driver.items()))
+        first = rows[0]
+        first["metadata"]["resourceVersion"] = "changed"
+        first["status"]["observedGeneration"] = 0
+        with patch.object(self.d.driver, "items", return_value=rows):
+            self.assertEqual(self.d.summary()["resourceBaseline"], initial)
+            previous = first["metadata"]["uid"]
+            first["metadata"]["uid"] = "replacement"
+            self.assertNotEqual(self.d.summary()["resourceBaseline"], initial)
+            first["metadata"]["uid"] = previous
+            first["spec"]["replicas"] += 1
+            self.assertNotEqual(self.d.summary()["resourceBaseline"], initial)
+
+    def test_forecast_does_not_survive_reset_of_demo_names(self):
+        before = self.d.summary()
+        self.d.driver.reset()
+        after = self.d.summary()
+        self.assertEqual(
+            [r["current"] for r in before["items"]],
+            [r["current"] for r in after["items"]],
+        )
+        self.assertNotEqual(before["resourceBaseline"], after["resourceBaseline"])
+
     def test_status_not_just_availability(self):
         data = self.d.driver.find("catalog-api")
         data["status"]["updatedReplicas"] = 1

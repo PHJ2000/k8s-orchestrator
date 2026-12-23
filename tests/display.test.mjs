@@ -199,3 +199,99 @@ test("조회 전용의 관리 밖 대상만 있으면 가짜 0 합계를 제시�
   assert.match(view, /계산 제외 1개/);
   assert.doesNotMatch(view, /savePlan|<table/);
 });
+
+import {
+  saveDraft,
+  readDraft,
+  compareBudget,
+  fileLimit,
+} from "../app/web/plan-file.js";
+
+const desk = {
+  ...sample,
+  resourceBaseline: "a".repeat(64),
+  server: "private-server",
+  access: "private-key",
+};
+const edits = new Map([
+  ["first", { replicas: 0, profile: "large", image: "not-in-file" }],
+]);
+const saved = saveDraft(desk, edits, [0, null]);
+
+test("작업대나 접속 정보, 이미지 없이 복제본 0개와 예산을 이어서 비교한다", () => {
+  for (const secret of [
+    "secret",
+    "not-in-file",
+    "private-server",
+    "private-key",
+    "image",
+    "access",
+  ])
+    assert.ok(!saved.includes(secret));
+  const restored = readDraft(desk, saved);
+  assert.deepEqual(restored.budgets, [0, null]);
+  assert.deepEqual(
+    [...restored.edits],
+    [["first", { replicas: 0, profile: "large" }]],
+  );
+  const result = forecast(desk, restored.edits);
+  assert.deepEqual(compareBudget(result, restored.budgets), [0, null]);
+  assert.deepEqual(compareBudget(forecast(desk), [100, 1100]), [-900, 76]);
+  assert.equal(
+    forecastCsv(desk, result),
+    forecastCsv(desk, result, [null, null]),
+  );
+  assert.match(forecastCsv(desk, forecast(desk), [100, 1100]), /"-900","76"/);
+});
+
+test("잘못된 형식, 기준 변경, 중복, 제외 대상, 초과 복제본과 잘못된 예산은 거부한다", () => {
+  const doc = JSON.parse(saved);
+  const edit = doc.edits[0];
+  for (const patch of [
+    { format: "v2" },
+    { namespace: "other" },
+    { baseline: "b".repeat(64) },
+    { extra: 1 },
+    { at: "2026-02-30T00:00:00Z" },
+    { edits: [edit, edit] },
+    ...[
+      { name: "unknown" },
+      { name: "absent" },
+      { profile: "constructor" },
+      { profile: ["large"] },
+      { replicas: 1.2 },
+      { replicas: "3" },
+      { replicas: 5 },
+      { replicas: 2 },
+      { image: "unexpected" },
+    ].map((value) => ({ edits: [{ ...edit, ...value }] })),
+    ...[
+      [null],
+      ["", 0],
+      [-1, 20],
+      [1.5, 1],
+      [1000000001, null],
+      [true, null],
+    ].map((budgets) => ({ budgets })),
+  ])
+    assert.throws(() => readDraft(desk, JSON.stringify({ ...doc, ...patch })));
+  assert.throws(() => readDraft(desk, "null"));
+  assert.throws(() => readDraft(desk, "{"));
+});
+
+test("긴 이름의 배포 1,000개를 한 파일에서 손실 없이 비교한다", () => {
+  const items = Array.from({ length: 1000 }, (_, i) => ({
+    name: "d".repeat(47) + String(i).padStart(3, "0"),
+    current: { replicas: 1, profile: "small" },
+  }));
+  const data = { ...desk, items, maxReplicas: 30 };
+  const many = new Map(
+    items.map((item) => [item.name, { replicas: 30, profile: "large" }]),
+  );
+  const file = saveDraft(data, many, [0, 1000000000]);
+  assert.ok(Buffer.byteLength(file) <= fileLimit);
+  assert.deepEqual(
+    forecast(data, readDraft(data, file).edits).after,
+    [15000000, 15360000, 45000000, 30720000],
+  );
+});

@@ -175,7 +175,7 @@ export function csvText(values) {
     row
       .map((x) => {
         let s = String(x ?? "");
-        if (/^\s*[+@=-]/.test(s)) s = "'" + s;
+        if (!Number.isFinite(x) && /^\s*[+@=-]/.test(s)) s = "'" + s;
         return '"' + s.replaceAll('"', '""') + '"';
       })
       .join(",");

@@ -110,6 +110,63 @@ async function exercise(browser, url, key, width, home) {
   assert.ok(
     !simulation.includes(key) && !simulation.includes("registry.example.com"),
   );
+  await fill("#cpuBudget", "0.2");
+  await has("#totals", "예산은");
+  assert.ok(await page.isDisabled("#saveDraft"));
+  await fill("#cpuBudget", "3000");
+  await fill("#memBudget", "4096");
+  await has("#totals", "300m 초과");
+  await has("#totals", "512 MiB 남음");
+  const saved = await download("#saveDraft");
+  const report = await download("#savePlan");
+  assert.match(report, /"3000","4096","-300","512"/);
+  const doc = JSON.parse(saved);
+  assert.equal(doc.edits.length, 2);
+  assert.deepEqual(doc.budgets, [3000, 4096]);
+  assert.ok(!saved.includes(key) && !saved.includes("registry.example.com"));
+  const upload = (text) =>
+    page.setInputFiles("#draftFile", {
+      name: "draft.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(text),
+    });
+  await click("#clearPlan");
+  assert.equal(await page.inputValue("#cpuBudget"), "");
+  await fill("#targetCount", "0");
+  await upload(saved);
+  await has("#proposed", "300m 초과");
+  assert.deepEqual(await firstRow("#proposed"), ["3800", "3300", "-500"]);
+  assert.equal(await page.inputValue("#targetCount"), "0");
+  await click("#keepPlan");
+  assert.equal(await page.inputValue("#targetCount"), "0");
+  await upload(saved);
+  await wait("#useDraft");
+  await fill("#targetCount", "1");
+  assert.ok(await page.isHidden("#proposed"));
+  for (const [text, error] of [
+    ["{", "JSON"],
+    [" ".repeat(256 * 1024 + 1), "256 KiB"],
+    [JSON.stringify({ ...doc, baseline: "a".repeat(64) }), "달라졌습니다"],
+    [JSON.stringify({ ...doc, edits: [...doc.edits, doc.edits[0]] }), "JSON"],
+  ]) {
+    await upload(text);
+    await has("#draftMessage", error);
+    assert.equal(await page.inputValue("#targetCount"), "1");
+    assert.ok(await page.isHidden("#proposed"));
+  }
+  await click("#cancel");
+  await click("#plan");
+  await upload(saved);
+  await click("#useDraft");
+  await has("#draftMessage", "비교할 계획");
+  assert.equal(await page.inputValue("#cpuBudget"), "3000");
+  assert.equal(await download("#savePlan"), report);
+  assert.ok(
+    await page
+      .locator("#modal")
+      .evaluate((n) => n.scrollWidth <= n.clientWidth + 1),
+  );
+  ok("계획 파일과 예산, 기존 계획 유지, 거부, 교체 후 CSV 동일");
   await page.selectOption("#targetName", "image-resizer");
   assert.equal(await page.inputValue("#targetCount"), "3");
   await click("#clearPlan");
@@ -240,6 +297,12 @@ async function exercise(browser, url, key, width, home) {
   await has("#content", "계산 제외 1개");
   assert.deepEqual(await firstRow("#totals"), ["2800", "2800", "0"]);
   assert.equal(await page.locator("#targetName option").count(), 4);
+  await upload(saved);
+  await has("#draftMessage", "달라졌습니다");
+  const currentPlan = await download("#saveDraft");
+  await upload(currentPlan);
+  await click("#useDraft");
+  await has("#draftMessage", "비교할 계획");
   await click("#cancel");
   ok("조회 전용과 계산에서 제외한 배포");
   const previous = await page.evaluate(() =>

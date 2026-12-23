@@ -1484,3 +1484,47 @@ dialog h2 {
     flex: auto;
   }
 }
+
+.forecast .budgets {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.forecast-files, .balances {
+  display: flex;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.forecast-files button {
+  flex: auto;
+}
+.balances span {
+  display: block;
+  font-size: 13px;
+  color: var(--action);
+  padding-top: 8px;
+  font-weight: 650;
+}
+.balances span.over {
+  color: var(--red);
+}
+#draftMessage:empty {
+  display: none;
+}
+.proposed {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.proposed ul {
+  max-height: 9rem;
+  overflow: auto;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+.proposed h3 {
+  margin: 0 0 8px;
+}
+@media (max-width: 420px) {
+  .forecast .budgets {
+    grid-template-columns: minmax(0,1fr);
+  }
+}

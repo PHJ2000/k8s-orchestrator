@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 
@@ -50,7 +52,20 @@ class Desk:
     def summary(self):
         s = self.settings
         with self.lock:
-            rows = self.driver.items()
+            rows = sorted(self.driver.items(), key=lambda row: row["metadata"]["name"])
+            items = [status(row, s) for row in rows]
+            # 재시작이나 상태 보고만으로 계획을 무효화하지 않는다.
+            # 이름이 같아도 대상이 교체되거나 설정이 바뀌면 다른 기준으로 본다.
+            targets = [
+                (
+                    item["name"],
+                    row["metadata"].get("uid"),
+                    item["generation"],
+                    item["current"],
+                )
+                for row, item in zip(rows, items, strict=True)
+            ]
+            source = json.dumps([s.workspace, s.cap, PROFILE, targets], sort_keys=True)
             return {
                 "mode": s.mode,
                 "namespace": s.namespace,
@@ -60,9 +75,8 @@ class Desk:
                 "digest": s.require_digest,
                 "profiles": PROFILE,
                 "at": stamp(),
-                "items": sorted(
-                    [status(row, s) for row in rows], key=lambda item: item["name"]
-                ),
+                "resourceBaseline": hashlib.sha256(source.encode()).hexdigest(),
+                "items": items,
             }
 
     def detail(self, name):
