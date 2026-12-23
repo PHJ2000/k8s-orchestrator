@@ -32,7 +32,7 @@ def main():
     try:
         config = load_settings(access=random_key() if generated else None)
     except (OSError, ValueError) as exc:
-        if type(exc) == ValueError and str(exc).startswith(
+        if type(exc) is ValueError and str(exc).startswith(
             ("NARU_", "대상 ", "토큰과 ", "레지스트리", "접속 파일", "전용 네임")
         ):
             parser.error(str(exc))
